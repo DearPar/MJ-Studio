@@ -106,9 +106,9 @@ export const SkillPanel: React.FC<Props> = ({ node, onClose }) => {
     e.target.value = '';
     if (!picked.length) return;
 
-    const allowed = picked.filter((f) => /\.(md|markdown|txt|json)$/i.test(f.name));
+    const allowed = picked.filter((f) => /\.(md|markdown|txt|json|docx)$/i.test(f.name));
     if (!allowed.length) {
-      pushToast('该文件夹里没有 .md / .txt / .json 提示词文件；.docx / .xlsx 请先另存为 Markdown 或纯文本', 'info');
+      pushToast('该文件夹里没有 .md / .txt / .json / .docx 提示词文件；.doc / .xlsx 请先另存为 .docx 或 Markdown', 'info');
       return;
     }
     try {
@@ -164,7 +164,7 @@ export const SkillPanel: React.FC<Props> = ({ node, onClose }) => {
       <input
         ref={fileRef}
         type="file"
-        accept=".md,.txt,.json,text/markdown,text/plain,application/json"
+        accept=".md,.txt,.json,.docx,text/markdown,text/plain,application/json,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         className="hidden"
         onChange={handleUploadFile}
       />
@@ -191,7 +191,7 @@ export const SkillPanel: React.FC<Props> = ({ node, onClose }) => {
               <div className="flex items-center gap-2 text-[14px] font-semibold text-white">
                 <span>Skill 技能节点工作区</span>
                 <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] text-emerald-300">
-                  支持 .md / SKILL.md / .txt / .json 热加载
+                  支持 .md / SKILL.md / .txt / .json / .docx 热加载
                 </span>
               </div>
               <div className="text-[11px] text-zinc-400">
@@ -204,7 +204,7 @@ export const SkillPanel: React.FC<Props> = ({ node, onClose }) => {
             <button
               type="button"
               onClick={() => folderRef.current?.click()}
-              title="整包导入网盘下载的提示词文件夹（仅 .md / .txt / .json）"
+              title="整包导入网盘下载的提示词文件夹（.md / .txt / .json / .docx）"
               className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/[0.14] bg-white/[0.06] px-3 py-1.5 text-[12px] text-zinc-100 hover:bg-white/[0.12]"
             >
               <FolderUp className="h-3.5 w-3.5 shrink-0 text-sky-400" /> 导入文件夹

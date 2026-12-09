@@ -14,6 +14,8 @@ import { useStudioStore } from '../store/studioStore';
 const LEVEL_LABEL: Record<string, string> = {
   ok: '可运行',
   slow: '可跑但慢',
+  manual: '需手动跑',
+  skip: '本机不推荐',
 };
 
 /**
@@ -122,7 +124,12 @@ export const RecommendPanel: React.FC = () => {
                   <td className="px-3 py-1.5 text-zinc-100">{m.variant}</td>
                   <td className="px-3 py-1.5 text-right font-mono text-zinc-400 tabular-nums">{m.sizeGB} GB</td>
                   <td className="px-3 py-1.5 text-zinc-400">{m.for}</td>
-                  <td className="px-3 py-1.5 text-zinc-400">{m.fit}</td>
+                  <td className="px-3 py-1.5 text-zinc-400">
+                    {m.fit}
+                    {m.notRecommended && (
+                      <span className="ml-1.5 rounded bg-rose-500/15 px-1.5 py-0.5 text-[9.5px] text-rose-300">不推荐</span>
+                    )}
+                  </td>
                   <td className="px-3 py-1.5">
                     {m.installed ? (
                       <span className="flex items-center gap-1 text-emerald-300">
@@ -166,7 +173,11 @@ export const RecommendPanel: React.FC = () => {
                     ? 'bg-emerald-500/15 text-emerald-300'
                     : w.level === 'slow'
                       ? 'bg-amber-500/15 text-amber-300'
-                      : 'bg-white/[0.06] text-zinc-400'
+                      : w.level === 'skip'
+                        ? 'bg-rose-500/15 text-rose-300'
+                        : w.level === 'manual'
+                          ? 'bg-sky-500/15 text-sky-300'
+                          : 'bg-white/[0.06] text-zinc-400'
                 }`}
               >
                 {w.ready ? '就绪' : LEVEL_LABEL[w.level] || '待补齐'}

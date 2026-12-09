@@ -116,9 +116,9 @@ export const PromptStudioModal: React.FC<Props> = ({ node, onClose, onApply }) =
     e.target.value = '';
     if (!picked.length) return;
 
-    const allowed = picked.filter((f) => /\.(md|markdown|txt|json)$/i.test(f.name));
+    const allowed = picked.filter((f) => /\.(md|markdown|txt|json|docx)$/i.test(f.name));
     if (!allowed.length) {
-      pushToast('该文件夹里没有 .md / .txt / .json；.docx / .xlsx 请先另存为 Markdown 或纯文本', 'info');
+      pushToast('该文件夹里没有 .md / .txt / .json / .docx；.doc / .xlsx 请先另存为 .docx 或 Markdown', 'info');
       return;
     }
     try {
@@ -245,7 +245,7 @@ export const PromptStudioModal: React.FC<Props> = ({ node, onClose, onApply }) =
               <button
                 type="button"
                 onClick={() => folderRef.current?.click()}
-                title="导入从网盘下载的提示词文件夹（.md / .txt / .json）"
+                title="导入从网盘下载的提示词文件夹（.md / .txt / .json / .docx）"
                 className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-sky-400/35 bg-sky-500/10 px-2 py-1.5 text-[11.5px] text-sky-200 hover:bg-sky-500/20"
               >
                 <FolderUp className="h-3.5 w-3.5" />

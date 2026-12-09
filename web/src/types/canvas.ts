@@ -517,13 +517,15 @@ export interface RecommendModel {
   for: string;
   fit: string;
   installed?: boolean;
+  /** 显存不足等情况下标注为「不推荐」 */
+  notRecommended?: boolean;
 }
 
 export interface RecommendWorkflow {
   id: string;
   name: string;
   need: string;
-  level: 'ok' | 'slow' | string;
+  level: 'ok' | 'slow' | 'skip' | string;
   ready?: boolean;
 }
 

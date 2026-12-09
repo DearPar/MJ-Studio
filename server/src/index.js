@@ -18,6 +18,7 @@ import { AssetStore } from './assetStore.js';
 import { CustomWorkflowStore, analyzeComfyApiWorkflow, convertUiWorkflowToApi, isUiWorkflowGraph } from './customWorkflowStore.js';
 import { inspectWorkflowDeps, installComfyPlugins, downloadModelFile } from './workflowDepsService.js';
 import { SkillManager } from './skillManager.js';
+import { extractDocxText, docxToSkillMarkdown } from './docxText.js';
 import { QueueManager } from './queueManager.js';
 import { localVlm } from './localVlmService.js';
 import { buildVideoApiPrompt, buildImageApiPrompt, estimateVramGB, alignMiniMaxFrames, resolveDimensions } from './workflowBuilder.js';
@@ -253,17 +254,36 @@ app.get('/api/recommend', async (_req, res) => {
 
     // 万相 Wan2.2：5B 约 9.3GB，14B fp8 双模型各约 14GB
     if (vramGB >= 24) {
-      models.push({ family: 'Wan2.2', variant: 'ti2v_5B_fp16', sizeGB: 9.32, for: '文生/图生视频 一体', fit: '常驻' });
+      models.push({ family: 'Wan2.2', variant: 'ti2v_5B_fp16', sizeGB: 9.32, for: '文生/图生视频 一体', fit: '常驻 · 画布已内置' });
       workflows.push({ id: 'W1', name: '万相 5B 文生/图生', need: 'wan2.2_ti2v_5B', level: 'ok' });
     } else if (vramGB >= 12) {
-      models.push({ family: 'Wan2.2', variant: 'ti2v_5B_fp16', sizeGB: 9.32, for: '文生/图生视频 一体', fit: '需 offload' });
+      models.push({ family: 'Wan2.2', variant: 'ti2v_5B_fp16', sizeGB: 9.32, for: '文生/图生视频 一体', fit: '需 offload · 画布已内置' });
     }
-    if (vramGB >= 40) {
-      models.push({ family: 'Wan2.2', variant: '14B fp8 (high+low)', sizeGB: 28.5, for: '高质量 14B 出片 / 首尾帧', fit: '常驻' });
-      workflows.push({ id: 'W2', name: '万相 14B 首尾帧', need: 'wan2.2_i2v_14B_fp8', level: 'ok' });
-    } else {
-      notes.push('万相 14B（双模型约 28.5GB）本机显存不足，暂不推荐，可先用 5B 档。');
-    }
+    // 万相 14B：high+low 双 fp8 模型（约 28.5GB）+ 2×lightx2v LoRA，显存门槛 40G+；
+    // 画布暂未内置 14B 工作流，只能在原生 ComfyUI 里跑 workflows/wan/ 官方图
+    const wan14CanRun = vramGB >= 40;
+    models.push({
+      family: 'Wan2.2',
+      variant: '14B fp8 (high+low)',
+      sizeGB: 28.5,
+      for: '高质量 14B 出片 / 首尾帧接续',
+      fit: wan14CanRun
+        ? '显存充足 · 画布暂未内置（需在 ComfyUI 跑官方图）'
+        : `显存不足，不推荐（需 40G+，当前 ${Math.round(vramGB)}G）`,
+      notRecommended: !wan14CanRun,
+    });
+    workflows.push({
+      id: 'W2',
+      name: '万相 14B 首尾帧',
+      need: 'wan2.2_i2v_14B_fp8 + lightx2v LoRA ×2',
+      level: wan14CanRun ? 'manual' : 'skip',
+      ready: false,
+    });
+    notes.push(
+      wan14CanRun
+        ? '万相 14B 显存足够，但画布暂未内置该工作流：可从 workflows/wan/video_wan2_2_14B_flf2v.json 导入原生 ComfyUI 手动出片。'
+        : `万相 14B 需 40G+ 显存，本机 ${Math.round(vramGB)}G 已标注不推荐；画布请用 5B 档，或接云端 ComfyUI。`
+    );
 
     if (ramGB && ramGB < 32) notes.push(`系统内存 ${ramGB.toFixed(0)}GB 偏小，加载大模型时建议关闭其他应用。`);
 
@@ -1352,10 +1372,23 @@ app.post('/api/prompt-skills', (req, res) => {
 
 app.post('/api/prompt-skills/upload', skillUpload.single('file'), (req, res) => {
   try {
-    if (!req.file) return res.status(400).json({ error: '请选择 .md / .txt / .json 格式的 Skill 文件' });
+    if (!req.file) return res.status(400).json({ error: '请选择 .md / .txt / .json / .docx 格式的 Skill 文件' });
     const rawName = Buffer.from(req.file.originalname, 'latin1').toString('utf8');
-    const safeName = /[\u4e00-\u9fa5]/.test(req.file.originalname) ? req.file.originalname : rawName;
-    const text = req.file.buffer.toString('utf8');
+    const pickedName = /[\u4e00-\u9fa5]/.test(req.file.originalname) ? req.file.originalname : rawName;
+
+    let safeName = pickedName;
+    let text = '';
+    if (/\.docx$/i.test(safeName)) {
+      text = docxToSkillMarkdown(safeName, extractDocxText(req.file.buffer));
+      safeName = safeName.replace(/\.docx$/i, '.md');
+    } else if (/\.(md|markdown|txt|json)$/i.test(safeName)) {
+      text = req.file.buffer.toString('utf8');
+    } else if (/\.doc$/i.test(safeName)) {
+      return res.status(400).json({ error: '不支持旧版 .doc，请用 Word 另存为 .docx 后再导入' });
+    } else {
+      return res.status(400).json({ error: '仅支持 .md / .txt / .json / .docx' });
+    }
+
     const saved = skillManager.saveSkillFile({ filename: safeName, content: text });
     res.json({ skill: saved });
   } catch (err) {
@@ -1368,24 +1401,35 @@ app.delete('/api/prompt-skills/:id', (req, res) => {
   res.json({ ok });
 });
 
-// ---- 批量导入：把网盘下载的整个提示词文件夹一次性灌进 skills/ ----
+// ---- 批量导入：把网盘下载的整个提示词文件夹一次性灌进 skills/（支持 .docx 抽取正文）----
 app.post('/api/prompt-skills/import', skillUpload.array('files', 60), (req, res) => {
   try {
     const files = Array.isArray(req.files) ? req.files : [];
-    if (!files.length) return res.status(400).json({ error: '请选择要导入的 .md / .txt / .json 文件' });
+    if (!files.length) return res.status(400).json({ error: '请选择要导入的 .md / .txt / .json / .docx 文件' });
 
     const imported = [];
     const skipped = [];
     for (const file of files) {
       const rawName = Buffer.from(file.originalname, 'latin1').toString('utf8');
-      const safeName = /[\u4e00-\u9fa5]/.test(file.originalname) ? file.originalname : rawName;
-      const base = path.basename(safeName);
-      if (!/\.(md|markdown|txt|json)$/i.test(base)) {
-        skipped.push({ filename: base, reason: '仅支持 .md / .txt / .json' });
-        continue;
-      }
+      const pickedName = /[\u4e00-\u9fa5]/.test(file.originalname) ? file.originalname : rawName;
+      const base = path.basename(pickedName);
+
+      let filename = base;
+      let content = '';
       try {
-        const saved = skillManager.saveSkillFile({ filename: base, content: file.buffer.toString('utf8') });
+        if (/\.docx$/i.test(base)) {
+          content = docxToSkillMarkdown(base, extractDocxText(file.buffer));
+          filename = base.replace(/\.docx$/i, '.md');
+        } else if (/\.(md|markdown|txt|json)$/i.test(base)) {
+          content = file.buffer.toString('utf8');
+        } else if (/\.doc$/i.test(base)) {
+          skipped.push({ filename: base, reason: '旧版 .doc 不支持，请另存为 .docx' });
+          continue;
+        } else {
+          skipped.push({ filename: base, reason: '仅支持 .md / .txt / .json / .docx' });
+          continue;
+        }
+        const saved = skillManager.saveSkillFile({ filename, content });
         imported.push({ id: saved.id, filename: saved.filename, name: saved.name });
       } catch (err) {
         skipped.push({ filename: base, reason: err.message });
