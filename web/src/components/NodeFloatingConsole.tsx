@@ -38,6 +38,9 @@ import {
 } from '../data/presets';
 import { useStudioStore, setNodesSubmitting } from '../store/studioStore';
 import { api } from '../services/api';
+import { useHardware } from '../hooks/useHardware';
+import { findModelOption, listModelOptions } from '../utils/modelCatalog';
+import { PromptStudioModal } from './PromptStudioModal';
 
 interface Props {
   node: CanvasNode;
@@ -52,6 +55,13 @@ function alignFramesLocal(sec: number) {
   return k * 17 + 5;
 }
 
+/** 万相 5B 的帧数是 4k+1（24fps） */
+function alignWanFramesLocal(sec: number) {
+  const clamped = Math.max(1, Math.min(15, Number(sec || 2)));
+  const k = Math.max(1, Math.round((clamped * 24 - 1) / 4));
+  return k * 4 + 1;
+}
+
 function estimateLocalVram(node: CanvasNode) {
   const mode = node.kind === 'video' ? node.videoMode : node.imageMode;
   if (mode === 'upscale_seedvr2') return node.kind === 'video' ? '10.2' : '6.8';
@@ -61,6 +71,24 @@ function estimateLocalVram(node: CanvasNode) {
     if (node.modelPreset === 'moss-sft-int8') return node.resolutionTier === '2K' ? '10.6' : '8.8';
     if (node.modelPreset === 'moss-sft-bf16' || node.modelPreset === 'moss-sft-bf16-hq') return node.resolutionTier === '2K' ? '14.2' : '12.6';
     return node.resolutionTier === '2K' ? '14.2' : '11.8';
+  }
+  // 万相 5B：权重 9.3G 常驻，激活随像素×帧数增长（与后端 estimateVramGB 保持同一公式）
+  if ((node.modelPreset || '').startsWith('wan22')) {
+    const tierSizes: Record<string, [number, number]> = {
+      '384P': [640, 384],
+      '480P': [832, 480],
+      '544P': [960, 544],
+      '768P': [1280, 704],
+    };
+    const [baseW, baseH] = tierSizes[node.resolutionTier || '480P'] || tierSizes['480P'];
+    let w = baseW;
+    let h = baseH;
+    if (node.aspect === '9:16') [w, h] = [baseH, baseW];
+    else if (node.aspect === '1:1') [w, h] = [baseH, baseH];
+    else if (node.aspect === '21:9') [w, h] = [Math.round((baseH * 21) / 9), baseH];
+    const frames = alignWanFramesLocal(node.clipDuration || 2);
+    const factor = (w * h * frames) / (832 * 480 * 49);
+    return Math.min(20, 9.3 + 0.9 + 1.4 * factor).toFixed(1);
   }
   let base = 11.4;
   if (node.resolutionTier === '384P') base = 10.6;
@@ -103,7 +131,7 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
   const nodes = useStudioStore((s) => s.nodes);
   const edges = useStudioStore((s) => s.edges);
   const characters = useStudioStore((s) => s.characters);
-  const hardware = useStudioStore((s) => s.hardware);
+  const { hardware } = useHardware();
   const comfy = useStudioStore((s) => s.comfy);
   const updateNode = useStudioStore((s) => s.updateNode);
   const addNode = useStudioStore((s) => s.addNode);
@@ -126,6 +154,8 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
   const [manualPos, setManualPos] = useState<{ left: number; top: number } | null>(() => loadSavedConsolePos());
   const [isDragging, setIsDragging] = useState(false);
   const [viewport, setViewport] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }));
+  const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const [promptStudioOpen, setPromptStudioOpen] = useState(false);
 
   const consoleRef = useRef<HTMLDivElement>(null);
 
@@ -172,6 +202,7 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const isVideo = node.kind === 'video';
+  const isWanPresetNode = (node.modelPreset || '').startsWith('wan22');
   const categories = isVideo ? VIDEO_PRESET_CATEGORIES : IMAGE_PRESET_CATEGORIES;
   const builtinModelList = isVideo ? VIDEO_MODEL_PRESETS : IMAGE_MODEL_PRESETS;
   const customModelList = useMemo(
@@ -193,6 +224,13 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
     [builtinModelList, customModelList]
   );
   const activeModel = modelList.find((m) => m.id === node.modelPreset) || modelList[0];
+
+  const modelOptions = useMemo(
+    () => listModelOptions(node, hardware, comfy),
+    [node, hardware, comfy]
+  );
+  const activeModelFile = findModelOption(modelOptions, node.modelFile);
+  const modelFileMissing = Boolean(node.modelFile && !activeModelFile);
 
   const upstreamNodes = useMemo(() => {
     const srcIds = edges.filter((e) => e.targetId === node.id).map((e) => e.sourceId);
@@ -381,12 +419,13 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
       prompt: combinedPrompt,
       mode: isVideo ? node.videoMode || 't2v' : node.imageMode || 't2i',
       modelPreset: node.modelPreset || (isVideo ? 'h3-cinema-pro' : 'h3-image-int8'),
+      modelFile: node.modelFile || undefined,
       aspect: node.aspect || '16:9',
       resolution: node.resolutionTier || (isVideo ? '544P' : '1K'),
       duration: node.clipDuration || 5,
       nativeAudio: node.nativeAudio !== false,
       steps: node.advanced?.steps || activeModel.steps,
-      cfg: node.advanced?.cfg ?? (activeModel.id.startsWith('moss') ? 3.0 : 1.0),
+      cfg: node.advanced?.cfg ?? (activeModel.id.startsWith('moss') ? 3.0 : activeModel.id.startsWith('wan22') ? 5.0 : 1.0),
       seed: node.advanced?.seedLocked ? node.advanced.seed : Math.floor(Math.random() * 99999999),
       shiftVideo: node.advanced?.shiftVideo ?? 12.0,
       shiftAudio: node.advanced?.shiftAudio ?? 3.0,
@@ -464,6 +503,7 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
           height: node.height,
           prompt: node.prompt,
           modelPreset: node.modelPreset,
+          modelFile: node.modelFile,
           videoMode: node.videoMode,
           imageMode: node.imageMode,
           aspect: node.aspect,
@@ -530,7 +570,7 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
           ? batchCount > 1
             ? `已提交 ${batchCount}${unitLabel}批量抽卡队列（自动铺开卡片，共用显存热缓存加速生成）`
             : isVideo && basePayload.resolution === '768P' && (basePayload.duration || 5) >= 10
-              ? `已提交 768P × ${basePayload.duration}s 渲染；16GB 显存长镜头耗时较久，若想 3 倍提速可改用 480P/544P + SeedVR2 超分`
+              ? `已提交 768P × ${basePayload.duration}s 渲染；长镜头耗时较久，若想 3 倍提速可改用 480P/544P + SeedVR2 超分`
               : `已提交至本地 ComfyUI (${comfy.baseUrl}) 队列`
           : '任务已入队；检测到 ComfyUI 未启动，可点击右上角一键启动',
         comfy.connected ? 'success' : 'info'
@@ -652,7 +692,9 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
   const isBusy = node.status === 'running' || node.status === 'queued';
 
   const vramEstimate = estimateLocalVram(node);
-  const alignedFrames = alignFramesLocal(node.clipDuration || 5);
+  const alignedFrames = (node.modelPreset || '').startsWith('wan22')
+    ? alignWanFramesLocal(node.clipDuration || 2)
+    : alignFramesLocal(node.clipDuration || 5);
 
   return (
     <div
@@ -1056,7 +1098,7 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
         })()}
 
         {/* Inline Quality Guard Banner: prevents accidental 480P (0.4MP) or 15s (362f) face-melt runs! */}
-        {isVideo && !isUpscaleMode && (node.resolutionTier === '384P' || node.resolutionTier === '480P' || (node.clipDuration || 5) >= 10) && (
+        {isVideo && !isUpscaleMode && !(node.modelPreset || '').startsWith('wan22') && (node.resolutionTier === '384P' || node.resolutionTier === '480P' || (node.clipDuration || 5) >= 10) && (
           <div className="mx-3.5 mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
             <span>
               ⚠ 当前为 <strong>{node.resolutionTier || '544P'} · {node.clipDuration || 5}s</strong>
@@ -1077,6 +1119,23 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
               className="shrink-0 rounded-lg border border-amber-300/45 bg-amber-400/20 px-2 py-0.5 text-[11px] font-medium text-amber-100 hover:bg-amber-400/30"
             >
               一键切至 768P · 5s 高清档
+            </button>
+          </div>
+        )}
+
+        {/* 万相 5B 专属提示：帧数 4k+1、无音轨、768P 即 1280×704 */}
+        {isVideo && !isUpscaleMode && (node.modelPreset || '').startsWith('wan22') && (
+          <div className="mx-3.5 mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-400/30 bg-sky-500/10 px-2.5 py-1.5 text-[11px] text-sky-200">
+            <span>
+              万相 5B：<strong>{node.resolutionTier || '480P'} · {node.clipDuration || 2}s</strong> · {alignedFrames} 帧（4k+1 · 24fps），无音轨
+              {node.resolutionTier === '768P' ? '；768P 即 1280×704，≥5s 显存吃紧' : ''}
+            </span>
+            <button
+              type="button"
+              onClick={() => updateNode(node.id, { resolutionTier: '480P', clipDuration: 2 })}
+              className="shrink-0 rounded-lg border border-sky-300/45 bg-sky-400/20 px-2 py-0.5 text-[11px] font-medium text-sky-100 hover:bg-sky-400/30"
+            >
+              一键回到 832×480 · 2s
             </button>
           </div>
         )}
@@ -1150,20 +1209,39 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
                           const isHqPreset = isVideo && (m.id === 'h3-cinema-pro' || m.id === 'h3-fl2va-quality20');
                           const shouldBumpRes = isHqPreset && (!node.resolutionTier || node.resolutionTier === '384P' || node.resolutionTier === '480P');
                           const shouldTrimDur = isHqPreset && (node.clipDuration || 5) >= 15;
+                          const isWanPreset = isVideo && m.id.startsWith('wan22');
+                          const wanMode: VideoGenMode = node.videoMode === 'i2v' ? 'i2v' : 't2v';
+                          const nextVideoMode: VideoGenMode | undefined = isVideo
+                            ? isWanPreset
+                              ? wanMode
+                              : m.id.includes('ref2va')
+                                ? 'ref2va'
+                                : node.videoMode
+                            : node.videoMode;
                           updateNode(node.id, {
                             modelPreset: m.id,
-                            videoMode: isVideo && m.id.includes('ref2va') ? 'ref2va' : node.videoMode,
+                            videoMode: nextVideoMode,
+                            // 万相 5B 选中即落到官方轻量档，避免继承 H3 的 768P/5s 直接爆显存
+                            ...(isWanPreset ? { resolutionTier: '480P' as const, clipDuration: 2 } : {}),
                             ...(shouldBumpRes ? { resolutionTier: '768P' as const } : {}),
                             ...(shouldTrimDur ? { clipDuration: 5 } : {}),
                             advanced: {
                               ...(node.advanced!),
                               steps: m.steps,
-                              cfg: m.id.startsWith('moss') ? 3.0 : 1.0,
+                              cfg: m.id.startsWith('moss') ? 3.0 : m.id.startsWith('wan22') ? 5.0 : 1.0,
                               ...(isHqPreset ? { loraName: '' } : {}),
                             },
                           });
                           if (shouldBumpRes || shouldTrimDur) {
                             pushToast('已自动将草稿参数升至 原生 768P · 5s（防止 480P/15s 导致糊脸）', 'info');
+                          }
+                          if (isWanPreset) {
+                            pushToast(
+                              `已切到万相 5B 默认档：832×480 · 2s（49帧），无音轨${
+                                node.videoMode && node.videoMode !== wanMode ? `；仅支持文生与首帧图生，已切到${wanMode === 'i2v' ? '图生视频' : '文生视频'}` : ''
+                              }`,
+                              'info'
+                            );
                           }
                           setOpenMenu(null);
                         }}
@@ -1307,7 +1385,7 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
                 )}
                 <span className="text-zinc-600">·</span>
                 <span>{node.batchCount || 1}{isVideo ? '个' : '张'}</span>
-                {isVideo && (
+                {isVideo && !isWanPresetNode && (
                   <span className="ml-0.5 inline-flex items-center gap-0.5 rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] text-sky-300">
                     {node.nativeAudio !== false ? (
                       <Volume2 className="h-3 w-3" />
@@ -1320,6 +1398,105 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
 
               {openMenu === 'params' && (
                 <div className={`absolute ${bottomPopDir} left-0 z-50 w-[300px] rounded-[16px] libtv-glass p-3.5 text-[12px] space-y-3`}>
+                  {!isUpscaleMode && (
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between text-[11px] text-zinc-400">
+                      <span>主权重文件</span>
+                      <span
+                        className={`text-[10px] ${
+                          !node.modelFile
+                            ? 'text-zinc-500'
+                            : modelFileMissing
+                              ? 'text-rose-300'
+                              : activeModelFile && !activeModelFile.compatible
+                                ? 'text-amber-300'
+                                : 'text-sky-300'
+                        }`}
+                      >
+                        {!node.modelFile
+                          ? '跟随预设自动匹配'
+                          : modelFileMissing
+                            ? '文件已不存在'
+                            : activeModelFile && !activeModelFile.compatible
+                              ? '跨系列'
+                              : '已指定'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setModelPickerOpen((v) => !v)}
+                      className="flex w-full items-center gap-1.5 rounded-xl border border-white/[0.09] bg-black/35 px-2.5 py-1.5 text-left text-[11.5px] text-zinc-200 hover:border-sky-400/40"
+                    >
+                      <Cpu className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+                      <span className="min-w-0 flex-1 truncate">
+                        {activeModelFile ? activeModelFile.base : '自动匹配（跟随当前预设）'}
+                      </span>
+                      <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-zinc-400 transition-transform ${modelPickerOpen ? 'rotate-180' : ''}`} />
+                    </button>
+
+                    {modelPickerOpen && (
+                      <div className="mt-1 max-h-[252px] overflow-y-auto rounded-xl border border-white/[0.08] bg-black/55 p-1">
+                        <div className="px-2 py-1 text-[10px] text-zinc-500">
+                          本机可用主权重 {modelOptions.length} 个 · 同系列排在前面
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            updateNode(node.id, { modelFile: undefined });
+                            setModelPickerOpen(false);
+                          }}
+                          className={`mb-0.5 flex w-full flex-col rounded-lg px-2 py-1.5 text-left ${
+                            !node.modelFile ? 'bg-sky-500/20 text-white' : 'text-zinc-200 hover:bg-white/[0.07]'
+                          }`}
+                        >
+                          <span className="text-[11.5px] font-medium">自动匹配（跟随预设）</span>
+                          <span className="mt-0.5 text-[10px] text-zinc-500">按当前模型档位自动挑选权重，推荐日常使用</span>
+                        </button>
+                        {modelOptions.length === 0 && (
+                          <div className="px-2 py-2 text-[11px] text-zinc-500">
+                            未检测到本地权重，请先启动 ComfyUI 并确认 models/unet 已挂载
+                          </div>
+                        )}
+                        {modelOptions.map((opt) => (
+                          <button
+                            key={opt.file}
+                            type="button"
+                            onClick={() => {
+                              updateNode(node.id, { modelFile: opt.file });
+                              setModelPickerOpen(false);
+                              if (!opt.compatible) {
+                                pushToast(`已选「${opt.base}」，但它与当前${isVideo ? '视频' : '生图'}节点不同系列，可能无法出片`, 'info');
+                              }
+                            }}
+                            className={`mb-0.5 flex w-full flex-col rounded-lg px-2 py-1.5 text-left ${
+                              node.modelFile === opt.file ? 'bg-sky-500/20 text-white' : 'text-zinc-200 hover:bg-white/[0.07]'
+                            }`}
+                          >
+                            <span className="flex items-center justify-between gap-2">
+                              <span className="min-w-0 truncate text-[11.5px] font-medium" title={opt.file}>
+                                {opt.base}
+                              </span>
+                              <span className="shrink-0 font-mono text-[10px] text-zinc-500">
+                                {opt.sizeGB ? `${opt.sizeGB}GB` : '—'}
+                              </span>
+                            </span>
+                            <span className={`mt-0.5 text-[10px] ${opt.compatible ? 'text-zinc-500' : 'text-amber-300/90'}`}>
+                              {opt.familyLabel}
+                              {opt.compatible ? '' : ' · 与当前节点不同系列'}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {node.modelFile && activeModelFile && !activeModelFile.compatible && (
+                      <div className="mt-1.5 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2 py-1 text-[10px] leading-relaxed text-amber-200">
+                        该权重属于「{activeModelFile.familyLabel}」，与当前{isVideo ? '视频' : '生图'}工作流不同系列。跨系列提交通常直接报错或产出无意义画面，请改用对应工作流。
+                      </div>
+                    )}
+                  </div>
+                  )}
+
                   <div>
                     <div className="mb-1.5 text-[11px] text-zinc-400">画幅比例</div>
                     <div className="grid grid-cols-5 gap-1">
@@ -1438,8 +1615,9 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
                         ))}
                       </div>
                       {node.resolutionTier === '768P' && (node.clipDuration || 5) >= 10 && (
+                        (hardware?.gpu?.vramTotalMB || 0) / 1024 < 32 ? (
                         <div className="mt-2 rounded-xl border border-amber-400/30 bg-amber-500/10 px-2.5 py-2 text-[10.5px] leading-relaxed text-amber-200">
-                          <div>16GB 显存直出 768P × {node.clipDuration}s 耗时极长且长镜头容易误差累积糊脸。推荐单段 768P × 5s–8s，长片用尾帧接续！</div>
+                          <div>当前 {Math.round((hardware?.gpu?.vramTotalMB || 0) / 1024)}GB 显存直出 768P × {node.clipDuration}s 耗时极长，长镜头也容易误差累积糊脸。推荐单段 768P × 5s–8s，长片用尾帧接续！</div>
                           <button
                             type="button"
                             onClick={() => updateNode(node.id, { resolutionTier: '768P', clipDuration: 5, modelPreset: 'h3-cinema-pro' })}
@@ -1448,6 +1626,11 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
                             一键切至 原生 768P · 5s
                           </button>
                         </div>
+                        ) : (
+                        <div className="mt-2 rounded-xl border border-sky-400/25 bg-sky-500/10 px-2.5 py-1.5 text-[10.5px] leading-relaxed text-sky-200">
+                          显存充足（{Math.round((hardware?.gpu?.vramTotalMB || 0) / 1024)}GB），768P × {node.clipDuration}s 可以直出。但长镜头本身存在误差累积（与显存无关），追求稳定仍建议单段 5s–8s、长片用尾帧接续。
+                        </div>
+                        )
                       )}
                       {node.resolutionTier !== '768P' && (node.clipDuration || 5) >= 10 && (
                         <div className="mt-2 rounded-xl border border-sky-400/25 bg-sky-500/10 px-2.5 py-1.5 text-[10.5px] leading-relaxed text-sky-200">
@@ -1475,7 +1658,7 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
                     </div>
                   </div>
 
-                  {isVideo && (
+                  {isVideo && !isWanPresetNode && (
                     <div className="flex items-center justify-between">
                       <span className="text-zinc-300">原生 32kHz 立体声音频</span>
                       <button
@@ -1496,6 +1679,15 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
 
           {/* Right: Magic Polish + Translate + Advanced Settings + Generate Button */}
           <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setPromptStudioOpen(true)}
+              title="AI 提示词工坊：选模板 → 填题材 → 生成，一键写入当前节点"
+              className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/[0.07] bg-white/[0.04] text-zinc-300 transition-colors hover:bg-white/[0.1] hover:text-emerald-300"
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+            </button>
+
             <button
               type="button"
               onClick={handlePolish}
@@ -1634,7 +1826,7 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
                           </option>
                           {localLoras.slice(0, 8).map((l) => (
                             <option key={l.name} value={l.name}>
-                              {l.basename} ({l.sizeGB}G)
+                              {l.basename} ({l.sizeGB != null ? `${l.sizeGB}G` : '体积未知'})
                             </option>
                           ))}
                         </select>
@@ -1789,6 +1981,18 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
             <pre className="overflow-auto p-4 text-[11px] leading-relaxed text-sky-200 select-text">{graphPreviewJson}</pre>
           </div>
         </div>
+      )}
+
+      {promptStudioOpen && (
+        <PromptStudioModal
+          node={node}
+          onClose={() => setPromptStudioOpen(false)}
+          onApply={(prompt) => {
+            updateNode(node.id, { prompt });
+            pushToast('已写入当前节点提示词', 'success');
+            setPromptStudioOpen(false);
+          }}
+        />
       )}
     </div>
   );

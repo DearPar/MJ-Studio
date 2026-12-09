@@ -10,6 +10,7 @@ import type {
   LlmConfig,
   PromptSkillItem,
   QueueJobItem,
+  RecommendResult,
   RemoteGpuInfo,
   SkillTemplate,
   WorkflowDepsReport,
@@ -27,6 +28,7 @@ async function jsonReq<T>(url: string, options?: RequestInit): Promise<T> {
 
 export const api = {
   getHardware: () => jsonReq<HardwareInfo>('/api/hardware'),
+  getRecommend: () => jsonReq<RecommendResult>('/api/recommend'),
   getComfyStatus: (url?: string) => jsonReq<ComfyStatus>(`/api/comfy/status${url ? `?url=${encodeURIComponent(url)}` : ''}`),
   startComfy: () => jsonReq<{ started: boolean; alreadyRunning?: boolean; baseUrl: string }>('/api/comfy/start', { method: 'POST' }),
   freeVram: (unloadModels = false) => jsonReq<{ ok: boolean }>('/api/comfy/free', { method: 'POST', body: JSON.stringify({ unloadModels }) }),
@@ -253,6 +255,12 @@ export const api = {
   translatePrompt: (prompt: string) =>
     jsonReq<{ translated: string; direction: string; provider: string }>('/api/prompt/translate', { method: 'POST', body: JSON.stringify({ prompt }) }),
 
+  generatePrompt: (payload: { topic: string; style?: string; shotType?: 'video' | 'image'; extra?: string; skillId?: string }) =>
+    jsonReq<{ prompt: string; provider: string; protocol?: string | null; usedSkill: string }>('/api/prompt/generate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   agentChat: (message: string, canvasSummary: Record<string, unknown>) =>
     jsonReq<{ reply: string; actions: Array<{ type: string; label: string; payload: Record<string, unknown> }> }>('/api/agent/chat', {
       method: 'POST',
@@ -284,6 +292,18 @@ export const api = {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Skill 上传失败');
     return data as { skill: PromptSkillItem };
+  },
+  importPromptSkills: async (files: File[]) => {
+    const form = new FormData();
+    files.forEach((f) => form.append('files', f, f.name));
+    const res = await fetch('/api/prompt-skills/import', { method: 'POST', body: form });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || '批量导入失败');
+    return data as {
+      imported: Array<{ id: string; filename: string; name: string }>;
+      skipped: Array<{ filename: string; reason: string }>;
+      count: number;
+    };
   },
   deletePromptSkill: (id: string) => jsonReq<{ ok: boolean }>(`/api/prompt-skills/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 

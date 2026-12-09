@@ -1,11 +1,6 @@
-# MJ Studio — Architecture & Engineering Invariants (`DEV_NOTES.md`)
+# Qiyu Studio — Architecture & Engineering Invariants (`DEV_NOTES.md`)
 
 > 本文件供后续新对话迭代（v1.1 / v2.0+）与开源贡献者快速接手，记录已真机验证的架构约束与核心避坑铁律，避免新对话重复踩坑。
-
-> **验证环境**：本文件中的所有架构结论、性能数字与避坑记录，均来自同一台 **RTX Spark（微星 EdgeMesa N AI+，型号 `EdgeMesa N1x N AI+` / 主板 `MS-B2151`）** 真机：
-> RTX Spark N1X（6144-core Blackwell，compute capability 12.1）· 20 核 3.9GHz · 71.4GB 内存 ·
-> 55GB 专用显存（WSL2 统一内存口径 109.7GB）· Windows 11 专业版 26H1 build 28000.3501 ARM64 ·
-> NVIDIA 驱动 621.47 / CUDA UMD 13.5。
 
 ---
 

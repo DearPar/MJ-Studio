@@ -28,6 +28,9 @@ const LLM_PRESETS = [
   { label: 'MiniMax 云端', providerName: 'MiniMax', baseUrl: 'https://api.minimax.chat/v1', model: 'MiniMax-Text-01' },
   { label: 'OpenAI', providerName: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o' },
   { label: '硅基流动', providerName: 'SiliconFlow', baseUrl: 'https://api.siliconflow.cn/v1', model: 'Qwen/Qwen2.5-72B-Instruct' },
+  // Anthropic 走 /v1/messages 协议，填 api.anthropic.com 即可自动识别
+  { label: 'Anthropic Claude', providerName: 'Anthropic', baseUrl: 'https://api.anthropic.com', model: 'claude-sonnet-4-5' },
+  { label: '智谱 GLM', providerName: 'Zhipu', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4-plus' },
 ];
 
 export const AgentDrawer: React.FC = () => {

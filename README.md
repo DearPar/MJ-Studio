@@ -5,7 +5,7 @@
 **本地 ComfyUI + MiniMax H3 无限画布 AI 视频工作台**
 无限画布 · 音画同步 · 768P 原生出片 · 一键部署到 Windows on ARM64
 
-![version](https://img.shields.io/badge/version-v0.0.1-6ea8fe?style=flat-square)
+![version](https://img.shields.io/badge/version-v0.2.0-6ea8fe?style=flat-square)
 ![platform](https://img.shields.io/badge/platform-Windows%20ARM64-8a63d2?style=flat-square)
 ![device](https://img.shields.io/badge/developed%20on-RTX%20Spark%20%C2%B7%20EdgeMesa%20N%20AI%2B-76b900?style=flat-square)
 ![license](https://img.shields.io/badge/license-MIT-3fb950?style=flat-square)
@@ -70,6 +70,39 @@
 | 原生音轨 | 单次前向同步生成 32kHz 立体声拟音与配乐 |
 
 **画质档位**：480P / 544P / 768P 三档。768P 走原生 `res_multistep + beta` 调度 + `BlockSparseAttention (sol-attn)` 稀疏加速；低分辨率档位可自动接 3D Latent Upscaler 二阶段重绘至 768P。
+
+### 万相 Wan2.2 5B（第二模型家族）
+
+除 MiniMax H3，画布内置 **万相 Wan2.2 TI2V-5B**，与 H3 走同一套节点与队列：
+
+| 项 | 说明 |
+|---|---|
+| 工作流 | 对齐官方 `video_wan2_2_5B_ti2v`：UNet → umt5 → ModelSamplingSD3 → Wan22ImageToVideoLatent → KSampler → VAE → CreateVideo |
+| 采样 | `uni_pc` / `simple` / cfg 5 / shift 8 / 20 步 |
+| 尺寸 | 384P 640×384 · 480P 832×480 · 544P 960×544 · 768P 1280×704 |
+| 帧数 | 严格 `4k+1`（2s→49 帧、5s→121 帧），24fps |
+| 能力 | 文生视频、首帧图生；**无音轨**；首尾帧/多图参考会退化为首帧 |
+
+选中该档位会自动落到 832×480 · 2s 的轻量默认值，避免继承 H3 的 768P/5s 直接吃满显存。
+
+### 模型权重可选
+
+每个视频/生图节点都能在参数面板里指定**具体权重文件**（而不是只选预设档位）：
+
+- 下拉列出本机全部主权重，显示体积与所属系列，同系列排前面
+- 选到跨系列权重会黄色警告（跨系列提交一般会报错）
+- 留空 = 跟随预设自动匹配；指定的文件若不存在会安全回退，不会静默换成别的权重
+
+### 提示词工坊
+
+- 选模板（`skills/` 里的提示词体系）→ 填题材/风格/出片类型 → 生成 → 一键写入当前节点
+- 支持「不使用模板」直接按通用影视公式生成
+- 支持**整包导入**网盘下载的提示词文件夹（`.md / .txt / .json`，单次最多 60 个）
+- 生成走本机配置的 LLM，兼容 OpenAI 与 Anthropic 两种协议
+
+### 本机检验与模型推荐
+
+设置弹窗新增「本机检验与推荐」标签页：显存/内存/ComfyUI 在线状态、按显存分档的模型推荐（已装/待下载）、工作流就绪度与排障提示。数据来自 `/api/recommend`，与节点参数面板共用同一份硬件采样。
 
 ### 真实生效的 LoRA 与 Skill
 
@@ -234,14 +267,18 @@ mj-studio/
 ├── server/              后端服务（Express + WS，ComfyUI 桥接）
 │   ├── src/
 │   │   ├── index.js            API 路由与静态服务
-│   │   ├── workflowBuilder.js  工作流编译（模型自动匹配 / 参数注入）
+│   │   ├── workflowBuilder.js  工作流编译（H3 / 万相 / 超分，模型自动匹配与参数注入）
 │   │   ├── comfyBridge.js      ComfyUI 连接、节点与模型探测
+│   │   ├── llmClient.js        双协议 LLM 客户端（OpenAI / Anthropic）
 │   │   └── queueManager.js     生成队列与任务状态
 │   └── scripts/         Word/Excel/PDF 解析、本地 VLM（纯标准库）
 ├── web/                 前端（React + Vite + Three.js + Tailwind）
-│   └── src/components/  画布、节点、面板、编辑器
-├── workflows/           12 套内置 ComfyUI 工作流
-├── skills/              Skill 技能文件
+│   └── src/
+│       ├── components/  画布、节点、面板、提示词工坊、本机检验
+│       ├── hooks/       useHardware（硬件/推荐数据共享）
+│       └── utils/       权重文件分类与兼容性判断
+├── workflows/           13 套内置 ComfyUI 工作流（含 4 套万相官方图）
+├── skills/              Skill 技能文件（可自行导入提示词体系）
 ├── installer/           Windows ARM64 一键安装器（PowerShell + Shell）
 ├── docs/                截图、演示素材、安装文档
 │   └── ARM64-部署白皮书.md   架构决策 / 性能标定 / 14 个踩坑记录
@@ -251,6 +288,18 @@ mj-studio/
 ---
 
 ## 版本
+
+### v0.2.0 — 多模型 + 提示词工坊
+
+在 v0.0.1 的画布与 H3 链路上，补齐「选什么模型、写什么提示词、本机能不能跑」三件事：
+
+- ✅ **万相 Wan2.2 5B 内置**：与 H3 同一套节点/队列，文生视频 + 首帧图生，帧数 4k+1 对齐
+- ✅ **模型权重可选**：节点级指定 `safetensors` 文件，带系列标注与跨系列警告，找不到自动回退
+- ✅ **提示词工坊**：模板 → 题材 → 生成 → 写入节点；支持整包导入 `.md/.txt/.json` 模板文件夹
+- ✅ **本机检验与推荐**：设置页新增标签，显存分档、模型已装/待下载、工作流就绪度
+- ✅ **LLM 双协议**：OpenAI `/chat/completions` 与 Anthropic `/v1/messages` 自动识别
+- 🐞 修正显存估算不认 `resolution` 字段、所有档位都按 544P 估算的问题
+- 🐞 权重扫描不再因单个软链/不可读条目导致 `/api/hardware` 500
 
 ### v0.0.1 — 首个公开预览版
 
@@ -269,6 +318,11 @@ mj-studio/
 - ComfyUI 必须跑在 WSL2 内（原因见上文兼容性说明）
 - 全量模型约 **118 GB**，安装前请预留 145 GB 磁盘
 - 单次生成上限受显存与模型限制，长视频需分段接续
+- 万相 5B **不产音轨**，仅支持首帧图生；768P（1280×704）≥5s 在 16GB 显存上偏吃力
+- 提示词模板导入目前只收 `.md / .txt / .json`，`.docx` 需先另存为 Markdown
+
+> 💡 ComfyUI 装在 WSL 内时，可在 `.env` 里把 `COMFY_MODELS_ROOT` 指向
+> `\\wsl.localhost\<发行版>\root\comfyui\ComfyUI\models`，设置页即可显示权重体积与重复权重审计。
 
 ---
 

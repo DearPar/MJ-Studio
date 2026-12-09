@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>本机检验 · MJ Studio</title>
+<style>
+  :root { --bg:#0e0e10; --panel:#161618; --line:#2a2a2e; --text:#e4e4e7; --dim:#8a8a93; --ok:#3fb950; --warn:#d29922; --bad:#f85149; --accent:#6ea8fe; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.6 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif; padding:32px; }
+  .wrap { max-width:1080px; margin:0 auto; }
+  h1 { font-size:20px; margin:0 0 4px; font-weight:600; }
+  .sub { color:var(--dim); font-size:13px; margin-bottom:24px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:20px; margin-bottom:16px; }
+  .card h2 { font-size:14px; margin:0 0 14px; font-weight:600; color:var(--dim); letter-spacing:.04em; text-transform:uppercase; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; }
+  .kv { background:#1d1d20; border-radius:8px; padding:12px; }
+  .kv .k { color:var(--dim); font-size:12px; }
+  .kv .v { font-size:17px; font-weight:600; margin-top:2px; font-variant-numeric:tabular-nums; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th { text-align:left; color:var(--dim); font-weight:500; padding:8px 10px; border-bottom:1px solid var(--line); font-size:12px; }
+  td { padding:9px 10px; border-bottom:1px solid #202023; }
+  tr:last-child td { border-bottom:none; }
+  .badge { display:inline-block; padding:1px 8px; border-radius:99px; font-size:11px; font-weight:600; }
+  .b-ok { background:rgba(63,185,80,.15); color:var(--ok); }
+  .b-warn { background:rgba(210,153,34,.15); color:var(--warn); }
+  .b-bad { background:rgba(248,81,73,.15); color:var(--bad); }
+  .b-dim { background:#232326; color:var(--dim); }
+  .notes { margin:0; padding-left:18px; color:var(--dim); font-size:13px; }
+  .notes li { margin:4px 0; }
+  input, textarea, select, button { font:inherit; }
+  textarea, input[type=text] { width:100%; background:#1d1d20; border:1px solid var(--line); color:var(--text); border-radius:8px; padding:10px; resize:vertical; }
+  textarea:focus, input:focus { outline:none; border-color:var(--accent); }
+  .row { display:grid; grid-template-columns:1fr 200px 140px; gap:10px; margin-bottom:10px; }
+  button { background:var(--accent); color:#0b1220; border:none; border-radius:8px; padding:10px 18px; font-weight:600; cursor:pointer; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  pre { background:#1d1d20; border:1px solid var(--line); border-radius:8px; padding:14px; white-space:pre-wrap; word-break:break-word; font-size:13px; margin:0; min-height:20px; }
+  .muted { color:var(--dim); font-size:12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>本机检验</h1>
+  <div class="sub">读取本机显存与 ComfyUI 状态，推荐可用模型与工作流 · 数据来自 <code>/api/recommend</code></div>
+
+  <div class="card">
+    <h2>硬件</h2>
+    <div class="grid" id="hw"><div class="kv"><div class="k">加载中</div><div class="v">…</div></div></div>
+  </div>
+
+  <div class="card">
+    <h2>推荐模型</h2>
+    <table><thead><tr><th>系列</th><th>型号</th><th>体积</th><th>用途</th><th>显存</th><th>本机</th></tr></thead><tbody id="models"></tbody></table>
+  </div>
+
+  <div class="card">
+    <h2>推荐工作流</h2>
+    <table><thead><tr><th>工作流</th><th>依赖</th><th>可运行</th></tr></thead><tbody id="wfs"></tbody></table>
+  </div>
+
+  <div class="card">
+    <h2>提示词生成</h2>
+    <div class="row">
+      <input type="text" id="topic" placeholder="题材 / 内容，例如：雨夜霓虹下的赛博都市，信使穿过旧城区" />
+      <select id="style">
+        <option value="">风格（可选）</option>
+        <option>日系动漫</option><option>国风古风</option><option>赛博朋克</option>
+        <option>暗黑悬疑</option><option>治愈田园</option><option>超级英雄美漫</option>
+      </select>
+      <button id="gen">生成提示词</button>
+    </div>
+    <pre id="out" class="muted">配置好 LLM（设置 → 创作 Agent）后，这里会按「漫剧提示词体系」输出可直接出片的提示词。</pre>
+  </div>
+
+  <div class="card">
+    <h2>提示</h2>
+    <ul class="notes" id="notes"></ul>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const badge = (ok, yes, no) => ok
+  ? `<span class="badge b-ok">${yes}</span>`
+  : `<span class="badge b-bad">${no}</span>`;
+
+async function load() {
+  try {
+    const r = await fetch('/api/recommend');
+    const d = await r.json();
+
+    $('hw').innerHTML = [
+      ['显存', d.vramGB + ' GB'],
+      ['内存', d.ramGB + ' GB'],
+      ['档位', d.label],
+      ['建议分辨率', d.maxSide],
+      ['ComfyUI', d.comfyOnline ? '在线' : '离线'],
+      ['已装模型', d.installedCount + ' 个'],
+    ].map(([k, v]) => `<div class="kv"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('');
+
+    $('models').innerHTML = d.models.map(m => `
+      <tr>
+        <td>${m.family}</td>
+        <td class="muted">${m.variant}</td>
+        <td>${m.sizeGB} GB</td>
+        <td class="muted">${m.for}</td>
+        <td class="muted">${m.fit}</td>
+        <td>${badge(m.installed, '已装', '未装')}</td>
+      </tr>`).join('');
+
+    $('wfs').innerHTML = d.workflows.map(w => `
+      <tr>
+        <td>${w.name}</td>
+        <td class="muted">${w.need}</td>
+        <td>${badge(w.ready, '就绪', '待补')}</td>
+      </tr>`).join('');
+
+    $('notes').innerHTML = d.notes.map(n => `<li>${n}</li>`).join('');
+  } catch (e) {
+    $('notes').innerHTML = `<li>读取失败：${e.message}</li>`;
+  }
+}
+
+$('gen').onclick = async () => {
+  const topic = $('topic').value.trim();
+  if (!topic) { $('out').textContent = '请先填写题材。'; return; }
+  $('gen').disabled = true;
+  $('out').textContent = '生成中…';
+  try {
+    const r = await fetch('/api/prompt/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ topic, style: $('style').value, shotType: '视频' }),
+    });
+    const d = await r.json();
+    $('out').textContent = d.prompt
+      ? d.prompt + '\n\n—— ' + d.provider + ' · 模板：' + (d.usedSkill || '—')
+      : (d.error || '生成失败');
+    $('out').classList.remove('muted');
+  } catch (e) {
+    $('out').textContent = '请求失败：' + e.message;
+  } finally {
+    $('gen').disabled = false;
+  }
+};
+
+load();
+</script>
+</body>
+</html>

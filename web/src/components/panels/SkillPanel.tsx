@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import {
   X,
   Upload,
+  FolderUp,
   Save,
   Sparkles,
   ScrollText,
@@ -57,6 +58,7 @@ export const SkillPanel: React.FC<Props> = ({ node, onClose }) => {
   const [saving, setSaving] = useState(false);
 
   const fileRef = useRef<HTMLInputElement>(null);
+  const folderRef = useRef<HTMLInputElement>(null);
 
   const applySkillItem = (sk: PromptSkillItem) => {
     setNameDraft(sk.name);
@@ -97,6 +99,26 @@ export const SkillPanel: React.FC<Props> = ({ node, onClose }) => {
       pushToast((err as Error).message, 'error');
     }
     e.target.value = '';
+  };
+
+  const handleImportFolder = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const picked = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!picked.length) return;
+
+    const allowed = picked.filter((f) => /\.(md|markdown|txt|json)$/i.test(f.name));
+    if (!allowed.length) {
+      pushToast('该文件夹里没有 .md / .txt / .json 提示词文件；.docx / .xlsx 请先另存为 Markdown 或纯文本', 'info');
+      return;
+    }
+    try {
+      const res = await api.importPromptSkills(allowed.slice(0, 60));
+      await refreshPromptSkills();
+      const skippedNote = res.skipped.length ? `，跳过 ${res.skipped.length} 个（${res.skipped[0].reason}）` : '';
+      pushToast(`已从文件夹导入 ${res.count} 个提示词模板${skippedNote}`, res.count > 0 ? 'success' : 'info');
+    } catch (err) {
+      pushToast((err as Error).message, 'error');
+    }
   };
 
   const handleSaveToDisk = async () => {
@@ -146,6 +168,14 @@ export const SkillPanel: React.FC<Props> = ({ node, onClose }) => {
         className="hidden"
         onChange={handleUploadFile}
       />
+      <input
+        ref={folderRef}
+        type="file"
+        multiple
+        className="hidden"
+        onChange={handleImportFolder}
+        {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
+      />
 
       <div
         onMouseDown={(e) => e.stopPropagation()}
@@ -171,6 +201,14 @@ export const SkillPanel: React.FC<Props> = ({ node, onClose }) => {
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => folderRef.current?.click()}
+              title="整包导入网盘下载的提示词文件夹（仅 .md / .txt / .json）"
+              className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/[0.14] bg-white/[0.06] px-3 py-1.5 text-[12px] text-zinc-100 hover:bg-white/[0.12]"
+            >
+              <FolderUp className="h-3.5 w-3.5 shrink-0 text-sky-400" /> 导入文件夹
+            </button>
             <button
               type="button"
               onClick={() => fileRef.current?.click()}

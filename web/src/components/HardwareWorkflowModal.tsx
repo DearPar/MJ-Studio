@@ -2,14 +2,17 @@ import React, { useEffect, useState } from 'react';
 import { X, Cpu, CheckCircle2, AlertTriangle, Download, Play, Trash2, RefreshCw, Loader2, Power, Terminal } from 'lucide-react';
 import { useStudioStore } from '../store/studioStore';
 import { api } from '../services/api';
+import { useHardware } from '../hooks/useHardware';
+import { RecommendPanel } from './RecommendPanel';
 
 export const HardwareWorkflowModal: React.FC = () => {
   const open = useStudioStore((s) => s.hardwareModalOpen);
   const setOpen = useStudioStore((s) => s.setHardwareModalOpen);
-  const hardware = useStudioStore((s) => s.hardware);
+  const { hardware } = useHardware();
   const comfy = useStudioStore((s) => s.comfy);
   const refreshComfy = useStudioStore((s) => s.refreshComfy);
   const pushToast = useStudioStore((s) => s.pushToast);
+  const [tab, setTab] = useState<'engine' | 'check'>('engine');
 
   const [workflows, setWorkflows] = useState<Array<{ filename: string; nodeCount: number; linkCount: number; groups: string[] }>>([]);
   const [validation, setValidation] = useState<Record<string, { missingNodes: string[] }>>({});
@@ -158,7 +161,7 @@ export const HardwareWorkflowModal: React.FC = () => {
         <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
             <Cpu className="h-4 w-4 text-sky-400" />
-            <span className="text-[14px] font-medium text-white">本机硬件适配 & 原生 ComfyUI MiniMax H3 工作流套件</span>
+            <span className="text-[14px] font-medium text-white">设置 · 本机硬件、引擎与模型检验</span>
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -190,7 +193,34 @@ export const HardwareWorkflowModal: React.FC = () => {
           </div>
         </div>
 
+        <div className="flex items-center gap-1 border-b border-white/[0.07] px-5">
+          {([['engine', '引擎与工作流'], ['check', '本机检验与推荐']] as const).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setTab(key)}
+              className={`-mb-px border-b-2 px-3 py-2 text-[12px] transition-colors ${
+                tab === key ? 'border-sky-400 text-white' : 'border-transparent text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+          <a
+            href="/system-check.html"
+            target="_blank"
+            rel="noreferrer"
+            className="ml-auto text-[10.5px] text-zinc-500 hover:text-sky-300"
+          >
+            独立检验页 ↗
+          </a>
+        </div>
+
         <div className="flex-1 space-y-5 overflow-y-auto p-5 text-[12.5px]">
+          {tab === 'check' ? (
+            <RecommendPanel />
+          ) : (
+          <>
           {logsOpen && (
             <div className="rounded-2xl border border-sky-500/25 bg-[#121318] p-3.5">
               <div className="mb-2 flex items-center justify-between">
@@ -452,6 +482,8 @@ export const HardwareWorkflowModal: React.FC = () => {
                 </div>
               )}
             </div>
+          )}
+          </>
           )}
         </div>
       </div>

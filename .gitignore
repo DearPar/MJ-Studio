@@ -31,7 +31,3 @@ desktop.ini
 .idea/
 *.tmp
 _tmp_*
-
-# ---- Release binaries (attached to GitHub Releases, not committed) ----
-installer/runtime/
-*.zip

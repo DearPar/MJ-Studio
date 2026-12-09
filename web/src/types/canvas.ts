@@ -269,6 +269,8 @@ export interface CanvasNode {
 
   // Video / Image generation controls
   modelPreset?: string;
+  /** 显式指定的主权重文件（ComfyUI unet_name 全名）；留空则跟随 modelPreset 自动匹配 */
+  modelFile?: string;
   videoMode?: VideoGenMode;
   imageMode?: ImageGenMode;
   aspect?: 'Auto' | '16:9' | '9:16' | '1:1' | '21:9';
@@ -374,12 +376,12 @@ export interface HardwareInfo {
     loadedInVram: boolean;
   };
   localModels: {
-    diffusion: Array<{ name: string; basename: string; sizeGB: number }>;
-    textEncoders: Array<{ name: string; basename: string; sizeGB: number }>;
-    vaes: Array<{ name: string; basename: string; sizeGB: number }>;
-    loras: Array<{ name: string; basename: string; sizeGB: number }>;
-    latentUpscalers: Array<{ name: string; basename: string; sizeGB: number }>;
-    embeddings: Array<{ name: string; basename: string; sizeGB: number }>;
+    diffusion: Array<{ name: string; basename: string; sizeGB: number | null }>;
+    textEncoders: Array<{ name: string; basename: string; sizeGB: number | null }>;
+    vaes: Array<{ name: string; basename: string; sizeGB: number | null }>;
+    loras: Array<{ name: string; basename: string; sizeGB: number | null }>;
+    latentUpscalers: Array<{ name: string; basename: string; sizeGB: number | null }>;
+    embeddings: Array<{ name: string; basename: string; sizeGB: number | null }>;
   };
 }
 
@@ -504,4 +506,36 @@ export interface WorkflowDepsReport {
     modelScopeSearchUrl: string;
     huggingFaceSearchUrl: string;
   }>;
+}
+
+/* ---- /api/recommend：本机检验与模型推荐 ---- */
+
+export interface RecommendModel {
+  family: string;
+  variant: string;
+  sizeGB: number;
+  for: string;
+  fit: string;
+  installed?: boolean;
+}
+
+export interface RecommendWorkflow {
+  id: string;
+  name: string;
+  need: string;
+  level: 'ok' | 'slow' | string;
+  ready?: boolean;
+}
+
+export interface RecommendResult {
+  vramGB: number;
+  ramGB: number;
+  comfyOnline: boolean;
+  installedCount: number;
+  tier: string;
+  label: string;
+  maxSide: string;
+  models: RecommendModel[];
+  workflows: RecommendWorkflow[];
+  notes: string[];
 }

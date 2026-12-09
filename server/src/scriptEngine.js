@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { chatComplete } from './llmClient.js';
 import { localVlm } from './localVlmService.js';
 import { STUDIO_CONFIG } from './config.js';
 
@@ -58,30 +59,14 @@ async function tryCustomLlmChat(llmConfig, systemPrompt, userPrompt) {
   if (!llmConfig?.enabled || !llmConfig?.baseUrl || !llmConfig?.apiKey || !llmConfig?.model) {
     return null;
   }
-  const base = String(llmConfig.baseUrl).replace(/\/+$/, '');
-  const endpoint = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
   try {
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${llmConfig.apiKey}`,
-      },
-      body: JSON.stringify({
-        model: llmConfig.model,
-        temperature: Number(llmConfig.temperature ?? 0.7),
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userPrompt },
-        ],
-      }),
-      signal: AbortSignal.timeout(45000),
+    // 协议由 llmClient 自动判定：OpenAI (/chat/completions) 或 Anthropic (/v1/messages)
+    const r = await chatComplete(llmConfig, {
+      system: systemPrompt,
+      user: userPrompt,
+      timeoutMs: 45000,
     });
-    if (!res.ok) return null;
-    const data = await res.json();
-    const content = data?.choices?.[0]?.message?.content;
-    if (!content) return null;
-    return { text: String(content).trim(), provider: `${llmConfig.providerName || 'Custom LLM'} (${llmConfig.model})` };
+    return { text: r.text, provider: r.provider, protocol: r.protocol };
   } catch {
     return null;
   }
@@ -105,33 +90,18 @@ export async function callConfiguredLLM(llmConfig, systemPrompt, userPrompt) {
 export async function testLlmConnection(llmConfig) {
   const t0 = Date.now();
   if (llmConfig?.enabled && llmConfig?.baseUrl && llmConfig?.apiKey && llmConfig?.model) {
-    const base = String(llmConfig.baseUrl).replace(/\/+$/, '');
-    const endpoint = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
     try {
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${llmConfig.apiKey}`,
-        },
-        body: JSON.stringify({
-          model: llmConfig.model,
-          max_tokens: 40,
-          messages: [{ role: 'user', content: '请回复：连接成功' }],
-        }),
-        signal: AbortSignal.timeout(20000),
+      const r = await chatComplete(llmConfig, {
+        user: '请回复：连接成功',
+        maxTokens: 40,
+        timeoutMs: 20000,
       });
-      const textBody = await res.text();
-      if (!res.ok) {
-        return { ok: false, latencyMs: Date.now() - t0, error: `HTTP ${res.status}: ${textBody.slice(0, 180)}` };
-      }
-      const data = JSON.parse(textBody);
-      const reply = data?.choices?.[0]?.message?.content || 'OK';
       return {
         ok: true,
-        provider: `${llmConfig.providerName || 'OpenAI 兼容 API'} (${llmConfig.model})`,
+        provider: r.provider,
+        protocol: r.protocol,
         latencyMs: Date.now() - t0,
-        sampleReply: String(reply).trim().slice(0, 80),
+        sampleReply: String(r.text).trim().slice(0, 80),
       };
     } catch (err) {
       return { ok: false, latencyMs: Date.now() - t0, error: err.message };

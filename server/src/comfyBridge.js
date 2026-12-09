@@ -699,7 +699,7 @@ export class ComfyBridge {
         this.promptListeners.delete(promptId);
         // Immediately interrupt ComfyUI so timed-out jobs never linger as GPU zombies!
         this.interrupt().catch(() => {});
-        reject(new Error('ComfyUI 渲染超时（已自动中止后台任务释放显存；16GB 显存 10–15s 建议用 480P/544P 或缩短至 5s）'));
+        reject(new Error(`ComfyUI 渲染超时（已自动中止后台任务并释放显存）。本次等待上限 ${Math.round(timeoutMs / 60000)} 分钟；若确认显存充足，请检查是否仍在排队、分辨率/时长是否过大，或改用更低档位/分段生成。`));
       }, timeoutMs);
 
       this.promptListeners.set(promptId, {

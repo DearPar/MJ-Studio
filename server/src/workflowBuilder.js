@@ -28,20 +28,29 @@ export function resolveDimensions(aspect = '16:9', resolutionTier = '544P') {
   return tier[aspect] || tier['16:9'];
 }
 
-export function estimateVramGB({ kind, modelPreset = '', resolutionTier = '544P', duration = 5, mode = 't2v', latentUpscale = false }) {
+export function estimateVramGB({ kind, modelPreset = '', aspect = '16:9', resolutionTier, resolution, duration = 5, mode = 't2v', latentUpscale = false }) {
+  // 前端提交的字段叫 resolution，内部老代码叫 resolutionTier —— 两个都要认，否则估算永远按 544P 算
+  const tier = resolutionTier || resolution || '544P';
   if (mode === 'upscale_seedvr2') return kind === 'video' ? 10.2 : 6.8;
   if (mode === 'upscale_kandinsky') return kind === 'video' ? 10.5 : 7.2;
   if (mode === 'upscale_relayvsr') return 9.4;
+  // 万相 5B：9.3G fp16 权重常驻 + 激活随像素×帧数增长
+  if (kind === 'video' && String(modelPreset).startsWith('wan22')) {
+    const [w, h] = resolveWanDimensions(aspect, tier);
+    const frames = alignWanFrames(duration);
+    const factor = (w * h * frames) / (832 * 480 * 49);
+    return Number(Math.min(20, 9.3 + 0.9 + 1.4 * factor).toFixed(1));
+  }
   if (kind === 'image') {
-    if (modelPreset === 'moss-sft-int8') return resolutionTier === '2K' ? 10.6 : 8.8;
-    if (modelPreset === 'moss-sft-bf16' || modelPreset === 'moss-sft-bf16-hq') return resolutionTier === '2K' ? 14.2 : 12.6;
-    return resolutionTier === '2K' ? 14.2 : 11.8;
+    if (modelPreset === 'moss-sft-int8') return tier === '2K' ? 10.6 : 8.8;
+    if (modelPreset === 'moss-sft-bf16' || modelPreset === 'moss-sft-bf16-hq') return tier === '2K' ? 14.2 : 12.6;
+    return tier === '2K' ? 14.2 : 11.8;
   }
   let base = 11.4;
-  if (resolutionTier === '384P') base = 10.6;
-  else if (resolutionTier === '480P') base = 12.1;
-  else if (resolutionTier === '544P') base = 13.0;
-  else if (resolutionTier === '768P') base = 14.9;
+  if (tier === '384P') base = 10.6;
+  else if (tier === '480P') base = 12.1;
+  else if (tier === '544P') base = 13.0;
+  else if (tier === '768P') base = 14.9;
   if (modelPreset === 'h3-cinema-pro' || modelPreset === 'h3-fl2va-quality20') base += 0.4;
   if (duration >= 10) base += 0.7;
   if (mode === 'ref2va') base += 0.4;
@@ -131,6 +140,21 @@ function pickModelFilename(availableList, preferred, fallback) {
     .filter((x) => x.hits >= Math.max(2, Math.ceil(tokens.length * 0.5)))
     .sort((a, b) => b.hits - a.hits);
   return scored[0]?.item || preferred || fallback;
+}
+
+/**
+ * 用户显式选择的权重文件：只做「是否存在」的严格校验，不做模糊匹配。
+ * 找不到就返回 null，让调用方回退到预设自动匹配 —— 绝不静默替换成别的权重。
+ */
+function resolveExplicitModelFile(availableList, explicit) {
+  const wanted = String(explicit || '').trim();
+  if (!wanted) return null;
+  if (!Array.isArray(availableList) || availableList.length === 0) return wanted;
+  const norm = wanted.replace(/\\/g, '/').toLowerCase();
+  const exact = availableList.find((item) => String(item).replace(/\\/g, '/').toLowerCase() === norm);
+  if (exact) return exact;
+  const base = pathBase(wanted).toLowerCase();
+  return availableList.find((item) => pathBase(item).toLowerCase() === base) || null;
 }
 
 export function buildSeedVR2ImageUpscalePrompt(params, availableModels = {}) {
@@ -380,6 +404,146 @@ export function buildRelayVSRVideoUpscalePrompt(params, availableModels = {}) {
   };
 }
 
+/* ------------------------------------------------------------------ */
+/* 万相 Wan2.2 TI2V-5B：对齐官方 video_wan2_2_5B_ti2v 图的等价实现       */
+/* ------------------------------------------------------------------ */
+
+const WAN_DEFAULT_NEGATIVE =
+  '色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走';
+
+const WAN_TIER_SIZES = {
+  '384P': [640, 384],
+  '480P': [832, 480],
+  '544P': [960, 544],
+  '768P': [1280, 704],
+};
+
+const snap32 = (v) => Math.max(256, Math.round(Number(v) / 32) * 32);
+
+/** Wan 5B 的 16:9 基准尺寸随档位变化，其它画幅由基准高宽推导 */
+export function resolveWanDimensions(aspect = '16:9', resolutionTier = '480P') {
+  const [baseW, baseH] = WAN_TIER_SIZES[resolutionTier] || WAN_TIER_SIZES['480P'];
+  switch (aspect) {
+    case '9:16':
+      return [snap32(baseH), snap32(baseW)];
+    case '1:1':
+      return [snap32(baseH), snap32(baseH)];
+    case '21:9':
+      return [snap32((baseH * 21) / 9), snap32(baseH)];
+    case 'Auto':
+    case '16:9':
+    default:
+      return [snap32(baseW), snap32(baseH)];
+  }
+}
+
+/** Wan 要求帧数 = 4k+1（24fps），2s→49、5s→121 */
+export function alignWanFrames(durationSec = 2) {
+  const sec = Math.max(1, Math.min(10, Number(durationSec) || 2));
+  const k = Math.max(1, Math.round((sec * 24 - 1) / 4));
+  return k * 4 + 1;
+}
+
+export function buildWan22VideoPrompt(params, availableModels = {}) {
+  const {
+    prompt = 'Cinematic natural scene with smooth camera movement.',
+    negativePrompt = WAN_DEFAULT_NEGATIVE,
+    aspect = '16:9',
+    resolution = '480P',
+    duration = 2,
+    seed = Math.floor(Math.random() * 1e9),
+    steps,
+    cfg = 5.0,
+    shift = 8.0,
+    mode = 't2v',
+    modelFile = '',
+    firstFrameComfyName = null,
+    filenamePrefix = 'LibTV-Wan/wan_shot',
+  } = params;
+
+  const unetFile =
+    resolveExplicitModelFile(availableModels.unets, modelFile) ||
+    pickModelFilename(availableModels.unets, 'wan2.2_ti2v_5B_fp16.safetensors', 'wan2.2_ti2v_5B_fp16.safetensors');
+  const clipFile = pickModelFilename(
+    availableModels.clips,
+    'umt5_xxl_fp8_e4m3fn_scaled.safetensors',
+    'umt5_xxl_fp8_e4m3fn_scaled.safetensors'
+  );
+  const vaeFile = pickModelFilename(availableModels.vaes, 'wan2.2_vae.safetensors', 'wan2.2_vae.safetensors');
+
+  const [width, height] = resolveWanDimensions(aspect, resolution);
+  const length = alignWanFrames(duration);
+  const resolvedSteps = Math.max(4, Math.min(40, Number(steps) || 20));
+  const resolvedCfg = Number(cfg) || 5.0;
+  const resolvedShift = Number(shift) || 8.0;
+  // 5B 只有单帧首图能力：首尾帧/多图参考一律退化为首帧图生
+  const useFirstFrame = Boolean(firstFrameComfyName) && ['t2v', 'i2v', 'flf2v'].includes(mode);
+
+  const graph = {
+    '1': { class_type: 'UNETLoader', inputs: { unet_name: unetFile, weight_dtype: 'default' } },
+    '2': { class_type: 'CLIPLoader', inputs: { clip_name: clipFile, type: 'wan', device: 'default' } },
+    '3': { class_type: 'VAELoader', inputs: { vae_name: vaeFile } },
+    '4': { class_type: 'ModelSamplingSD3', inputs: { model: ['1', 0], shift: resolvedShift } },
+    '5': { class_type: 'CLIPTextEncode', inputs: { text: prompt, clip: ['2', 0] } },
+    '6': { class_type: 'CLIPTextEncode', inputs: { text: negativePrompt || WAN_DEFAULT_NEGATIVE, clip: ['2', 0] } },
+    '7': {
+      class_type: 'Wan22ImageToVideoLatent',
+      inputs: {
+        vae: ['3', 0],
+        width,
+        height,
+        length,
+        batch_size: 1,
+        ...(useFirstFrame ? { start_image: ['12', 0] } : {}),
+      },
+    },
+    '8': {
+      class_type: 'KSampler',
+      inputs: {
+        model: ['4', 0],
+        positive: ['5', 0],
+        negative: ['6', 0],
+        latent_image: ['7', 0],
+        seed: Math.floor(Number(seed) || 0),
+        steps: resolvedSteps,
+        cfg: resolvedCfg,
+        sampler_name: 'uni_pc',
+        scheduler: 'simple',
+        denoise: 1.0,
+      },
+    },
+    '9': { class_type: 'VAEDecode', inputs: { samples: ['8', 0], vae: ['3', 0] } },
+    '10': { class_type: 'CreateVideo', inputs: { images: ['9', 0], fps: 24 } },
+    '11': {
+      class_type: 'SaveVideo',
+      inputs: { video: ['10', 0], filename_prefix: filenamePrefix, format: 'auto', codec: 'auto' },
+    },
+  };
+  if (useFirstFrame) {
+    graph['12'] = { class_type: 'LoadImage', inputs: { image: firstFrameComfyName } };
+  }
+
+  return {
+    prompt: graph,
+    meta: {
+      width,
+      height,
+      length,
+      fps: 24,
+      durationSec: Number((length / 24).toFixed(2)),
+      steps: resolvedSteps,
+      cfg: resolvedCfg,
+      shift: resolvedShift,
+      unetFile,
+      clipFile,
+      vaeFile,
+      engine: 'Wan2.2-TI2V-5B',
+      mode: useFirstFrame ? 'i2v' : 't2v',
+      hasAudio: false,
+    },
+  };
+}
+
 export function buildVideoApiPrompt(params, availableModels = {}) {
   if (params.mode === 'upscale_seedvr2') {
     return buildSeedVR2VideoUpscalePrompt(params, availableModels);
@@ -390,11 +554,15 @@ export function buildVideoApiPrompt(params, availableModels = {}) {
   if (params.mode === 'upscale_relayvsr') {
     return buildRelayVSRVideoUpscalePrompt(params, availableModels);
   }
+  if (String(params.modelPreset || '').startsWith('wan22')) {
+    return buildWan22VideoPrompt(params, availableModels);
+  }
 
   const {
     prompt = 'Cinematic film shot with natural lighting and subtle ambient stereo audio.',
     mode = 't2v', // t2v | i2v | flf2v | ref2va
     modelPreset = 'h3-fl2va-turbo8',
+    modelFile = '',
     aspect = '16:9',
     resolution = '544P',
     duration = 5,
@@ -488,7 +656,8 @@ export function buildVideoApiPrompt(params, availableModels = {}) {
 
   const resolvedLoraStrength = usePikaFlex ? 1.0 : Number(loraStrength);
 
-  const unetFile = pickModelFilename(availableModels.unets, preferredUnet, 'minimax_h3_fl2va_pruned_int8_convrot.safetensors');
+  const explicitUnetFile = resolveExplicitModelFile(availableModels.unets, modelFile);
+  const unetFile = explicitUnetFile || pickModelFilename(availableModels.unets, preferredUnet, 'minimax_h3_fl2va_pruned_int8_convrot.safetensors');
   // Official ComfyUI templates (both Pika Flex and MiniMax H3 R2V/FL2V) standardize on NVFP4 AWQ CLIP (14.6GB)
   // and INT8 ConvRot Video VAE (2.62GB) — prevents 25.8GB INT8 PCIe thrashing and FP16 VAE grey/NaN collapse on 16GB VRAM!
   const clipFile = pickModelFilename(
@@ -721,11 +890,15 @@ export function buildVideoApiPrompt(params, availableModels = {}) {
 
   if (useTwoStageLatentRefiner) {
     const [upW, upH] = resolveDimensions(aspect, upscaleTarget || '768P');
-    const upModel = pickModelFilename(
-      availableModels.latentUpscalers,
-      'minimax_h3_latent_upscaler_3d_fp16.safetensors',
-      'h3_upscaler_lms_v0.1_fp32.safetensors'
-    );
+    // 优先用真实文件（conv_v1），历史软链名只做兜底 —— 避免默认路径依赖 WSL 里的 ln -s 别名
+    const upModel =
+      resolveExplicitModelFile(availableModels.latentUpscalers, 'minimax_h3_latent_upscaler_3d_conv_v1_fp16.safetensors') ||
+      resolveExplicitModelFile(availableModels.latentUpscalers, 'minimax_h3_latent_upscaler_3d_fp16.safetensors') ||
+      pickModelFilename(
+        availableModels.latentUpscalers,
+        'minimax_h3_latent_upscaler_3d_fp16.safetensors',
+        'h3_upscaler_lms_v0.1_fp32.safetensors'
+      );
     graph['40'] = { class_type: 'LatentUpscaleModelLoader', inputs: { model_name: upModel } };
     graph['41'] = {
       class_type: 'MiniMaxH3LatentUpscaleWithModel',
@@ -818,6 +991,7 @@ export function buildImageApiPrompt(params, availableModels = {}) {
     prompt = 'Cinematic portrait frame, sharp film photography, natural dramatic lighting.',
     negativePrompt = '模糊，低清，错别字，畸变，水印',
     modelPreset = 'moss-sft-int8', // moss-sft-int8 | moss-sft-bf16 | h3-image-int8
+    modelFile = '',
     mode = 't2i', // t2i | edit
     aspect = '16:9',
     resolution = '1K',
@@ -837,6 +1011,7 @@ export function buildImageApiPrompt(params, availableModels = {}) {
   const normalizedExtraLoras = normalizeExtraLoras(extraLoras);
   const effectiveImagePrompt = mergeLoraTriggers(prompt, normalizedExtraLoras);
   const [width, height] = resolveDimensions(aspect, resolution);
+  const explicitImageUnetFile = resolveExplicitModelFile(availableModels.unets, modelFile);
 
   // ---- Branch A: Local MOSS-Image SFT (INT8 5.04GB / BF16 9.47GB / BF16+观澜 HQ) ----
   // Matches exact official ComfyUI image_moss_image_t2i.json: NO ModelSamplingSD3, sampler=er_sde, scheduler=simple, cfg=2.5!
@@ -844,7 +1019,7 @@ export function buildImageApiPrompt(params, availableModels = {}) {
     const isInt8 = modelPreset === 'moss-sft-int8';
     const isHq = modelPreset === 'moss-sft-bf16-hq';
     const resolvedSteps = Number(steps) || (isHq ? 32 : 25);
-    const unetFile = pickModelFilename(
+    const unetFile = explicitImageUnetFile || pickModelFilename(
       availableModels.unets,
       isInt8 ? 'MOSS-Image\\moss_image_sft_int8_convrot.safetensors' : 'MOSS-Image\\moss_image_sft_bf16.safetensors',
       isInt8 ? 'moss_image_sft_int8_convrot.safetensors' : 'moss_image_sft_bf16.safetensors'
@@ -961,7 +1136,7 @@ export function buildImageApiPrompt(params, availableModels = {}) {
 
   // ---- Branch B: Local MiniMax H3 Image INT8 (Supports BOTH T2I 文生图 & I2I/Multi-Ref Edit <Picture 1..N>) ----
   const resolvedSteps = Number(steps) || 16;
-  const unetFile = pickModelFilename(availableModels.unets, 'MiniMax-H3\\minimax_h3_image_pruned_int8_convrot.safetensors', 'minimax_h3_image_pruned_int8_convrot.safetensors');
+  const unetFile = explicitImageUnetFile || pickModelFilename(availableModels.unets, 'MiniMax-H3\\minimax_h3_image_pruned_int8_convrot.safetensors', 'minimax_h3_image_pruned_int8_convrot.safetensors');
   const clipFile = pickModelFilename(availableModels.clips, 'MiniMax-H3\\qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors', 'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors');
   const imageVaeFile = pickModelFilename(availableModels.vaes, 'MiniMax-H3\\minimax_h3_image_vae_fp16.safetensors', 'minimax_h3_image_vae_fp16.safetensors');
 

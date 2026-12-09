@@ -4,6 +4,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
+import { totalmem as osTotalmem } from 'node:os';
 import express from 'express';
 import cors from 'cors';
 import multer from 'multer';
@@ -153,6 +154,172 @@ app.get('/api/hardware', async (_req, res) => {
   try {
     const hw = await getHardwareTelemetry();
     res.json({ ...hw, localVlm: localVlm.getStatus() });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ---- 提示词生成：以导入的 Skill 模板（默认「漫剧提示词体系」）为骨架，用 LLM 生成可直接出片的提示词 ----
+app.post('/api/prompt/generate', async (req, res) => {
+  try {
+    const { topic = '', style = '', shotType = 'video', extra = '', skillId = '' } = req.body || {};
+    if (!String(topic).trim()) return res.status(400).json({ error: '缺少 topic（题材/内容）' });
+
+    const skills = skillManager.listSkills();
+    let kb = null;
+    if (skillId && skillId !== 'none') {
+      kb = skills.find((s) => s.id === skillId || s.filename === skillId) || null;
+      if (!kb) return res.status(404).json({ error: '指定的提示词模板不存在，请刷新模板列表后重试' });
+    } else if (skillId !== 'none') {
+      kb = skills.find((s) => String(s.filename || '').includes('漫剧提示词体系'))
+        || skills.find((s) => /漫剧|分镜|提示词/.test(`${s.name || ''} ${s.description || ''}`))
+        || null;
+    }
+    if (!kb && skillId !== 'none') {
+      return res.status(503).json({
+        error: '未找到提示词模板。请先在提示词工坊导入 .md 模板，或选择「不使用模板」直接生成。',
+      });
+    }
+
+    const kbText = String(kb?.raw || '').slice(0, 12000);
+    const kindLabel = /image|图/i.test(String(shotType)) ? '静态图片（文生图 / 图生图）' : '视频镜头';
+    const systemLines = [
+      '你是资深 AI 影像提示词工程师，输出必须能直接粘贴进视频/图片生成模型。',
+      '只输出最终提示词本身：不要解释、不要分点、不要加任何前后缀说明。',
+      '正向提示词与负面提示词之间用 | 分隔。',
+      '',
+    ];
+    if (kb) systemLines.push('=== 提示词体系 ===', kbText);
+    else systemLines.push('本次未指定模板，请按通用影视级提示词公式输出。');
+    const system = systemLines.join('\n');
+
+    const user = [
+      `题材/内容：${topic}`,
+      style ? `目标风格：${style}` : '',
+      `出片类型：${kindLabel}`,
+      extra ? `额外要求：${extra}` : '',
+      '',
+      '请按「完整公式」输出一条精准提示词：',
+      '核心主体(带权重) + 细节特征 + 动作 + 场景 + 镜头语言 + 光影 + 风格 + 画质 | 负面提示词',
+    ].filter(Boolean).join('\n');
+
+    const out = await callConfiguredLLM(assetStore.getLlmConfig(), system, user);
+    if (!out?.text) {
+      return res.status(503).json({
+        error: '未配置可用的大模型，或调用失败。请在设置中启用 OpenAI / Anthropic 兼容 API 后重试。',
+      });
+    }
+    res.json({
+      prompt: out.text,
+      provider: out.provider,
+      protocol: out.protocol || null,
+      usedSkill: kb?.filename || null,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ---- 本机检验：按显存给模型与工作流推荐（首次安装/设置页使用）----
+app.get('/api/recommend', async (_req, res) => {
+  try {
+    const hw = await getHardwareTelemetry();
+    const vramGB = Number(hw?.gpu?.vramTotalMB || 0) / 1024;
+    const ramGB = osTotalmem() / 1073741824;
+
+    // 分档：依据实测（16GB 需 offload 防护；32GB 可跑 14B fp8；64GB+ 可全程常驻）
+    let tier = 'entry';
+    let label = '入门';
+    let maxSide = '480P';
+    if (vramGB >= 64) { tier = 'flagship'; label = '旗舰'; maxSide = '768P 原生'; }
+    else if (vramGB >= 32) { tier = 'high'; label = '高显存'; maxSide = '768P'; }
+    else if (vramGB >= 16) { tier = 'standard'; label = '标准'; maxSide = '544P'; }
+
+    const models = [];
+    const workflows = [];
+    const notes = [];
+
+    // MiniMax H3：fp8 主模型约 19.5GB，文本编码器 14.6GB
+    if (vramGB >= 16) {
+      models.push({ family: 'MiniMax H3', variant: 'fl2va_pruned_int8', sizeGB: 19.53, for: '文生视频 / 图生视频 / 首尾帧', fit: vramGB >= 32 ? '全程常驻' : '需分层加载' });
+      models.push({ family: 'MiniMax H3', variant: 'ref2va_pruned_int8', sizeGB: 19.53, for: '多图角色参考', fit: vramGB >= 32 ? '常驻' : '与主模型互斥' });
+      models.push({ family: 'MiniMax H3', variant: 'qwen3vl_32b 文本编码器', sizeGB: 14.61, for: '提示词编码', fit: '通用' });
+      workflows.push({ id: '01', name: 'T2V 文生视频', need: 'fl2va', level: vramGB >= 16 ? 'ok' : 'slow' });
+      workflows.push({ id: '02', name: 'I2V 图生视频', need: 'fl2va', level: 'ok' });
+      workflows.push({ id: '04', name: 'Ref2VA 多图参考', need: 'ref2va', level: vramGB >= 32 ? 'ok' : 'slow' });
+    } else {
+      notes.push('显存低于 16GB：建议接云端 ComfyUI（左侧「云端算力」），本地仅跑画布。');
+    }
+
+    // 万相 Wan2.2：5B 约 9.3GB，14B fp8 双模型各约 14GB
+    if (vramGB >= 24) {
+      models.push({ family: 'Wan2.2', variant: 'ti2v_5B_fp16', sizeGB: 9.32, for: '文生/图生视频 一体', fit: '常驻' });
+      workflows.push({ id: 'W1', name: '万相 5B 文生/图生', need: 'wan2.2_ti2v_5B', level: 'ok' });
+    } else if (vramGB >= 12) {
+      models.push({ family: 'Wan2.2', variant: 'ti2v_5B_fp16', sizeGB: 9.32, for: '文生/图生视频 一体', fit: '需 offload' });
+    }
+    if (vramGB >= 40) {
+      models.push({ family: 'Wan2.2', variant: '14B fp8 (high+low)', sizeGB: 28.5, for: '高质量 14B 出片 / 首尾帧', fit: '常驻' });
+      workflows.push({ id: 'W2', name: '万相 14B 首尾帧', need: 'wan2.2_i2v_14B_fp8', level: 'ok' });
+    } else {
+      notes.push('万相 14B（双模型约 28.5GB）本机显存不足，暂不推荐，可先用 5B 档。');
+    }
+
+    if (ramGB && ramGB < 32) notes.push(`系统内存 ${ramGB.toFixed(0)}GB 偏小，加载大模型时建议关闭其他应用。`);
+
+    // 探测 ComfyUI 在线状态与已安装模型，把「推荐」落到「实际可用」
+    let comfyOnline = false;
+    let installed = [];       // 全部已装资产（主模型 / 文本编码器 / VAE）
+    let installedUnets = [];  // 仅扩散主模型，用于「已装扩散权重」计数
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 4000);
+      const comfyBase = (process.env.COMFYUI_URL || 'http://127.0.0.1:8188').replace(/\/+$/, '');
+      const r = await fetch(`${comfyBase}/object_info`, { signal: ctrl.signal });
+      clearTimeout(timer);
+      if (r.ok) {
+        comfyOnline = true;
+        const oi = await r.json();
+        const loaderFields = {
+          UNETLoader: 'unet_name',
+          CheckpointLoaderSimple: 'ckpt_name',
+          CLIPLoader: 'clip_name',
+          VAELoader: 'vae_name',
+        };
+        for (const [node, field] of Object.entries(loaderFields)) {
+          const opts = oi?.[node]?.input?.required?.[field]?.[0];
+          if (!Array.isArray(opts)) continue;
+          installed = installed.concat(opts);
+          if (node === 'UNETLoader' || node === 'CheckpointLoaderSimple') installedUnets = installedUnets.concat(opts);
+        }
+      }
+    } catch { }
+
+    const markInstalled = (v) => installed.some((f) => String(f).toLowerCase().includes(String(v).toLowerCase()));
+    for (const m of models) {
+      m.installed = markInstalled(m.variant.split(' ')[0]);
+    }
+    for (const w of workflows) {
+      w.ready = w.level === 'ok' && (comfyOnline ? installed.length > 0 : false);
+    }
+
+    if (!comfyOnline) notes.push('ComfyUI 当前未连接，实际可用性以连接后为准。');
+    else if (installed.length === 0) notes.push('已连上 ComfyUI，但未检测到扩散模型权重。');
+
+    notes.push('推荐仅依据本机显存/内存估算，实际以首次运行结果为准。');
+
+    res.json({
+      vramGB: Number(vramGB.toFixed(1)),
+      ramGB: Number(ramGB.toFixed(1)),
+      comfyOnline,
+      installedCount: installedUnets.length,
+      tier,
+      label,
+      maxSide,
+      models,
+      workflows,
+      notes,
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -1199,6 +1366,35 @@ app.post('/api/prompt-skills/upload', skillUpload.single('file'), (req, res) => 
 app.delete('/api/prompt-skills/:id', (req, res) => {
   const ok = skillManager.deleteSkillFile(req.params.id);
   res.json({ ok });
+});
+
+// ---- 批量导入：把网盘下载的整个提示词文件夹一次性灌进 skills/ ----
+app.post('/api/prompt-skills/import', skillUpload.array('files', 60), (req, res) => {
+  try {
+    const files = Array.isArray(req.files) ? req.files : [];
+    if (!files.length) return res.status(400).json({ error: '请选择要导入的 .md / .txt / .json 文件' });
+
+    const imported = [];
+    const skipped = [];
+    for (const file of files) {
+      const rawName = Buffer.from(file.originalname, 'latin1').toString('utf8');
+      const safeName = /[\u4e00-\u9fa5]/.test(file.originalname) ? file.originalname : rawName;
+      const base = path.basename(safeName);
+      if (!/\.(md|markdown|txt|json)$/i.test(base)) {
+        skipped.push({ filename: base, reason: '仅支持 .md / .txt / .json' });
+        continue;
+      }
+      try {
+        const saved = skillManager.saveSkillFile({ filename: base, content: file.buffer.toString('utf8') });
+        imported.push({ id: saved.id, filename: saved.filename, name: saved.name });
+      } catch (err) {
+        skipped.push({ filename: base, reason: err.message });
+      }
+    }
+    res.json({ imported, skipped, count: imported.length });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 app.get('/api/llm/config', (_req, res) => {

@@ -220,6 +220,7 @@ export class AssetStore {
     return (
       this.db.llmConfig || {
         enabled: false,
+        protocol: 'openai',
         providerName: 'DeepSeek / OpenAI 兼容 API',
         baseUrl: 'https://api.deepseek.com/v1',
         apiKey: '',

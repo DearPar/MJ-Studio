@@ -17,7 +17,14 @@ function scanModelDir(subDir) {
     const full = path.join(root, subDir);
     if (!fs.existsSync(full)) continue;
     function walk(dir, relBase = '') {
-      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      let entries;
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        // WSL UNC 偶发 EIO：跳过整个不可读子目录，不要让单个坏目录带崩硬件接口
+        return;
+      }
+      for (const entry of entries) {
         const abs = path.join(dir, entry.name);
         const rel = relBase ? `${relBase}\\${entry.name}` : entry.name;
         if (entry.isDirectory()) {
@@ -26,11 +33,18 @@ function scanModelDir(subDir) {
           const key = rel.toLowerCase();
           if (seen.has(key)) continue;
           seen.add(key);
-          const stat = fs.statSync(abs);
+          let size = null;
+          try {
+            size = fs.statSync(abs).size;
+          } catch {
+            // WSL 里 ln -s 出来的别名权重，Windows 9p 无法 stat（EISDIR/ENOENT），
+            // 但 ComfyUI 在 WSL 内可以正常跟随软链读取 —— 保留条目，体积未知即可
+            size = null;
+          }
           results.push({
             name: rel,
             basename: entry.name,
-            sizeGB: Number((stat.size / 1024 ** 3).toFixed(2)),
+            sizeGB: size === null ? null : Number((size / 1024 ** 3).toFixed(2)),
           });
         }
       }
@@ -114,7 +128,7 @@ export async function getHardwareTelemetry() {
       turboLora8: 'MiniMax-H3\\minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors',
       turboLora4: 'MiniMax-H3\\minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors',
       refTurboLora4: 'MiniMax-H3\\minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors',
-      latentUpscaler: 'minimax_h3_latent_upscaler_3d_fp16.safetensors',
+      latentUpscaler: 'minimax_h3_latent_upscaler_3d_conv_v1_fp16.safetensors',
       seedvr2Upscaler: 'seedvr2_3b_int8_convrot.safetensors',
       kandinskyImageSR: 'kandinsky-sr\\kandinsky_image_sr_2.0_int8_convrot.safetensors',
       kandinskyVideoSR: 'kandinsky-sr\\kandinsky6_vsr_2.0_distilled2steps_int8_convrot.safetensors',
@@ -125,7 +139,7 @@ export async function getHardwareTelemetry() {
       asyncOffload: 2,
     },
     localModels: {
-      diffusion: scanModelDir('diffusion_models').filter((m) => /minimax|h3|moss|seedvr|kandinsky/i.test(m.name)),
+      diffusion: scanModelDir('diffusion_models').filter((m) => /minimax|h3|moss|seedvr|kandinsky|wan2|flux/i.test(m.name)),
       textEncoders: scanModelDir('text_encoders').filter((m) => /qwen3|minimax|h3|moss/i.test(m.name)),
       vaes: scanModelDir('vae').filter((m) => /minimax|h3|flux2|qwen|seedvr|kandinsky|^ae\./i.test(m.basename)),
       loras: scanModelDir('loras').filter((m) => /minimax|h3|moss/i.test(m.name)),
@@ -161,12 +175,23 @@ export function scanDuplicateModels() {
     const baseDir = path.join(root, sub);
     if (!fs.existsSync(baseDir)) continue;
     function walk(dir) {
-      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      let entries;
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return; // 不可读目录（WSL UNC EIO）直接跳过
+      }
+      for (const entry of entries) {
         const abs = path.join(dir, entry.name);
         if (entry.isDirectory()) {
           walk(abs);
         } else if (/\.(safetensors|pt|pth|ckpt|gguf|bin)$/i.test(entry.name)) {
-          const stat = fs.statSync(abs);
+          let stat;
+          try {
+            stat = fs.statSync(abs);
+          } catch {
+            continue; // 损坏/残留权重不参与重复审计
+          }
           if (stat.size < 1024 * 1024) continue;
           const k = `${sub}|${entry.name.toLowerCase()}|${stat.size}`;
           if (!byKey.has(k)) byKey.set(k, []);
@@ -192,7 +217,12 @@ export function scanDuplicateModels() {
     // Verify identical head+tail SHA-256 fingerprint before declaring true duplicate
     const byHash = new Map();
     for (const f of files) {
-      const fp = quickFileFingerprint(f.abs, f.sizeBytes);
+      let fp;
+      try {
+        fp = quickFileFingerprint(f.abs, f.sizeBytes);
+      } catch {
+        continue; // 读不出来的文件不参与比对，避免审计整体失败
+      }
       if (!byHash.has(fp)) byHash.set(fp, []);
       byHash.get(fp).push(f);
     }
