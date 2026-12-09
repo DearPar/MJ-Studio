@@ -1,0 +1,39 @@
+{
+  "_comment": "模型清单：tier=core 为出片必需；standard 为常用增强；full 为全部功能。destDir 相对 ComfyUI/models。",
+  "mirror": "https://modelscope.cn/models",
+  "models": [
+    { "tier": "core", "repo": "Comfy-Org/MiniMax-H3", "remote": "diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors", "destDir": "diffusion_models/MiniMax-H3", "sizeGB": 19.53, "note": "文生/首尾帧视频主模型" },
+    { "tier": "core", "repo": "Comfy-Org/MiniMax-H3", "remote": "diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors", "destDir": "diffusion_models/MiniMax-H3", "sizeGB": 19.53, "note": "多图参考视频主模型" },
+    { "tier": "core", "repo": "Comfy-Org/MiniMax-H3", "remote": "text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors", "destDir": "text_encoders/MiniMax-H3", "sizeGB": 14.61, "note": "32B 文本视觉编码器" },
+    { "tier": "core", "repo": "Comfy-Org/MiniMax-H3", "remote": "vae/minimax_h3_video_vae_int8_convrot.safetensors", "destDir": "vae/MiniMax-H3", "sizeGB": 2.62, "note": "视频 VAE" },
+    { "tier": "core", "repo": "Comfy-Org/MiniMax-H3", "remote": "vae/minimax_h3_audio_vae_fp32.safetensors", "destDir": "vae/MiniMax-H3", "sizeGB": 0.58, "note": "32kHz 音频 VAE" },
+
+    { "tier": "standard", "repo": "Comfy-Org/MiniMax-H3", "remote": "loras/minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors", "destDir": "loras/MiniMax-H3", "sizeGB": 1.82, "note": "8 步加速 LoRA（01/02/03/06/08 必需）" },
+    { "tier": "standard", "repo": "Comfy-Org/MiniMax-H3", "remote": "loras/minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors", "destDir": "loras/MiniMax-H3", "sizeGB": 1.82, "note": "4 步加速 LoRA（768P）" },
+    { "tier": "standard", "repo": "Comfy-Org/MiniMax-H3", "remote": "loras/minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors", "destDir": "loras/MiniMax-H3", "sizeGB": 1.82, "note": "参考视频 4 步 LoRA（04 必需）" },
+    { "tier": "standard", "repo": "Comfy-Org/MiniMax-H3", "remote": "model_patches/minimax_h3_fun_controlnet_union_2.0_pruned_int8_convrot.safetensors", "destDir": "model_patches/MiniMax-H3", "sizeGB": 4.22, "note": "结构控制（08）" },
+    { "tier": "standard", "repo": "Comfy-Org/MiniMax-H3-Image", "remote": "diffusion_models/minimax_h3_image_pruned_int8_convrot.safetensors", "destDir": "diffusion_models/MiniMax-H3", "sizeGB": 19.54, "note": "H3 生图/编辑（07/09）" },
+    { "tier": "standard", "repo": "Comfy-Org/MiniMax-H3-Image", "remote": "vae/minimax_h3_image_vae_fp16.safetensors", "destDir": "vae/MiniMax-H3", "sizeGB": 1.09, "note": "生图 VAE" },
+
+    { "tier": "full", "repo": "Comfy-Org/SeedVR2", "remote": "diffusion_models/seedvr2_3b_int8_convrot.safetensors", "destDir": "diffusion_models", "sizeGB": 3.22, "note": "SeedVR2 超分（11）" },
+    { "tier": "full", "repo": "Comfy-Org/SeedVR2", "remote": "vae/seedvr2_ema_vae_fp16.safetensors", "destDir": "vae", "sizeGB": 0.47, "note": "SeedVR2 VAE" },
+    { "tier": "full", "repo": "Comfy-Org/MOSS-Image", "remote": "diffusion_models/moss_image_sft_int8_convrot.safetensors", "destDir": "diffusion_models/MOSS-Image", "sizeGB": 5.04, "note": "MOSS 中文文生图（10）" },
+    { "tier": "full", "repo": "Comfy-Org/MOSS-Image", "remote": "vae/flux2-vae_small.safetensors", "destDir": "vae", "sizeGB": 0.23, "note": "MOSS VAE" },
+    { "tier": "full", "repo": "Comfy-Org/MOSS-Image", "remote": "text_encoders/qwen3.5_9b_w4a8_gptq.safetensors", "destDir": "text_encoders/MOSS-Image", "sizeGB": 6.84, "note": "MOSS 文本编码器" },
+    { "tier": "full", "repo": "LBH-123-AI/Minimax_h3_latent_Upscaler", "remote": "minimax_h3_latent_upscaler_3d_conv_v1/minimax_h3_latent_upscaler_3d_conv_v1_fp16.safetensors", "destDir": "latent_upscale_models", "sizeGB": 0.64, "note": "3D 潜空间上采样（06）" },
+    { "tier": "full", "repo": "LBH-123-AI/Minimax_h3_latent_Upscaler", "remote": "minimax_h3_latent_upscaler_3d_conv_v1/config.json", "destDir": "latent_upscale_models", "sizeGB": 0.001, "note": "上采样配套配置" },
+
+    { "tier": "full", "mirror": "huggingface", "repo": "PedroMarinhoDev/Kandinsky-SR-ComfyUI", "remote": "diffusion_models/kandinsky-sr/kandinsky_image_sr_2.0_int8_convrot.safetensors", "destDir": "diffusion_models/kandinsky-sr", "sizeGB": 4.78, "note": "Kandinsky 图像超分（12）" },
+    { "tier": "full", "mirror": "huggingface", "repo": "PedroMarinhoDev/Kandinsky-SR-ComfyUI", "remote": "diffusion_models/kandinsky-sr/kandinsky6_vsr_2.0_distilled2steps_int8_convrot.safetensors", "destDir": "diffusion_models/kandinsky-sr", "sizeGB": 1.82, "note": "Kandinsky 视频超分（12）" },
+    { "tier": "full", "mirror": "huggingface", "repo": "PedroMarinhoDev/Kandinsky-SR-ComfyUI", "remote": "latent_upscale_models/kandinsky-sr/kandinsky6_sr_latent_upscaler_x2_bf16.safetensors", "destDir": "latent_upscale_models/kandinsky-sr", "sizeGB": 1.42, "note": "Kandinsky x2 潜空间放大器" },
+    { "tier": "full", "mirror": "huggingface", "repo": "PedroMarinhoDev/Kandinsky-SR-ComfyUI", "remote": "latent_upscale_models/kandinsky-sr/kandinsky6_sr_latent_upscaler_x4_bf16.safetensors", "destDir": "latent_upscale_models/kandinsky-sr", "sizeGB": 2.69, "note": "Kandinsky x4 潜空间放大器" },
+    { "tier": "full", "mirror": "huggingface", "repo": "PedroMarinhoDev/Kandinsky-SR-ComfyUI", "remote": "vae/kandinsky-sr/kandinsky_kvae_3d_2.0_t4s16_bf16.safetensors", "destDir": "vae/kandinsky-sr", "sizeGB": 3.24, "note": "Kandinsky KVAE" },
+    { "tier": "full", "mirror": "huggingface", "repo": "black-forest-labs/FLUX.1-dev", "remote": "ae.safetensors", "destDir": "vae", "sizeGB": 0.33, "note": "FLUX VAE，Kandinsky 图像超分必需（FLUX.1-dev 非商用许可）" }
+  ],
+  "_notes": {
+    "kandinsky": "权重来自 PedroMarinhoDev/Kandinsky-SR-ComfyUI（HF 镜像），配套自定义节点包 ComfyUI-KandinskySR 由 35-custom-nodes.sh 自动安装；节点类名与 workflows/12_*.json 完全一致，无需改工作流。",
+    "upscalerName": "上游已改名，工作流里写的是 minimax_h3_latent_upscaler_3d_fp16.safetensors；Studio 的 pickModelFilename 会自动模糊匹配，安装器另建软链接兼容。",
+    "mirrorSupport": "entries 可带 \"mirror\": \"huggingface\" 走 hf-mirror.com；缺省走 modelscope。"
+  }
+}
+
