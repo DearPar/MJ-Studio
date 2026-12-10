@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   X,
   ArrowUp,
+  Plus,
   Sparkles,
   Loader2,
   Wand2,
@@ -13,6 +14,7 @@ import {
   ScrollText,
 } from 'lucide-react';
 import { useStudioStore } from '../store/studioStore';
+import { ModelPickerChip } from './ModelPickerChip';
 import { LLMConfigPanel } from './LLMConfigPanel';
 import { api } from '../services/api';
 import type { ScriptShot } from '../types/canvas';
@@ -32,6 +34,13 @@ const LLM_PRESETS = [
   // Anthropic 走 /v1/messages 协议，填 api.anthropic.com 即可自动识别
   { label: 'Anthropic Claude', providerName: 'Anthropic', baseUrl: 'https://api.anthropic.com', model: 'claude-sonnet-4-5' },
   { label: '智谱 GLM', providerName: 'Zhipu', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4-plus' },
+];
+
+const QUICK_ACTIONS = [
+  '帮我写一个剧本：',
+  '把这段剧情拆成分镜脚本：',
+  '优化下面的提示词，让画面更电影感：',
+  '在画布批量创建 6 个视频节点，主题：',
 ];
 
 export const AgentDrawer: React.FC = () => {
@@ -56,6 +65,7 @@ export const AgentDrawer: React.FC = () => {
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<'chat' | 'skills' | 'llm'>('chat');
+  const [showQuick, setShowQuick] = useState(false);
   const [cfgEnabled, setCfgEnabled] = useState(false);
   const [cfgProvider, setCfgProvider] = useState('DeepSeek');
   const [cfgBaseUrl, setCfgBaseUrl] = useState('https://api.deepseek.com/v1');
@@ -431,7 +441,7 @@ export const AgentDrawer: React.FC = () => {
             </div>
           )}
 
-          {/* Input */}
+          {/* Input（对齐参考图：左侧快捷功能/技能，右侧模型选择器 + 发送） */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -439,12 +449,49 @@ export const AgentDrawer: React.FC = () => {
             }}
             className="flex items-center gap-2 border-t border-white/[0.07] bg-black/25 px-3 py-2.5"
           >
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                title="快捷功能"
+                onClick={() => setShowQuick((v) => !v)}
+                className="flex h-7 w-7 items-center justify-center rounded-full text-zinc-400 transition-colors hover:bg-white/[0.08] hover:text-zinc-200"
+              >
+                <Plus className="h-4 w-4" />
+              </button>
+              {showQuick && (
+                <div className="absolute bottom-[calc(100%+6px)] left-0 z-[70] w-[210px] rounded-[14px] libtv-glass p-1.5">
+                  <div className="px-2 py-1 text-[10.5px] text-zinc-500">快捷功能</div>
+                  {QUICK_ACTIONS.map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      onClick={() => {
+                        setInput(q);
+                        setShowQuick(false);
+                      }}
+                      className="w-full rounded-lg px-2 py-1.5 text-left text-[12px] text-zinc-200 hover:bg-white/[0.08]"
+                    >
+                      {q}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              title="调用技能"
+              onClick={() => setTab('skills')}
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-zinc-400 transition-colors hover:bg-white/[0.08] hover:text-zinc-200"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+            </button>
             <input
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="输入剧情、改提示词或批量创建节点..."
+              placeholder="输入 / 使用快捷功能或调用技能"
               className="w-full bg-transparent text-[12.5px] text-zinc-100 placeholder-zinc-500 outline-none select-text"
             />
+            <ModelPickerChip />
             <button
               type="submit"
               disabled={!input.trim() || busy}

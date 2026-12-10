@@ -1,0 +1,137 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { ChevronDown, Check, Settings2 } from 'lucide-react';
+import { useStudioStore } from '../store/studioStore';
+import { LLM_MODEL_CATALOG, BADGE_LABEL } from '../data/llmModels';
+import type { LlmModelEntry } from '../data/llmModels';
+
+/**
+ * 大语言模型选择器胶囊（对齐 LibTV 输入栏右侧的「模型 ▾」格式）。
+ * 弹层向上展开，适用于面板底部输入栏；选择即写入 llmConfig 并立即生效。
+ */
+export const ModelPickerChip: React.FC<{ className?: string }> = ({ className }) => {
+  const llmConfig = useStudioStore((s) => s.llmConfig);
+  const saveLlmConfig = useStudioStore((s) => s.saveLlmConfig);
+  const setHardwareModalOpen = useStudioStore((s) => s.setHardwareModalOpen);
+  const pushToast = useStudioStore((s) => s.pushToast);
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  const ready = Boolean(llmConfig?.enabled && llmConfig?.baseUrl && llmConfig?.model);
+  const active = LLM_MODEL_CATALOG.find(
+    (m) => m.model === llmConfig?.model && m.baseUrl === llmConfig?.baseUrl
+  );
+  const label = ready ? active?.name || llmConfig!.model : '未配置大模型';
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (!wrapRef.current?.contains(e.target as HTMLElement)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  const pick = async (m: LlmModelEntry) => {
+    const prevBase = llmConfig?.baseUrl || '';
+    await saveLlmConfig({
+      enabled: true,
+      protocol: m.protocol,
+      providerName: m.providerName,
+      baseUrl: m.baseUrl,
+      model: m.model,
+    });
+    setOpen(false);
+    const crossProvider = prevBase && prevBase !== m.baseUrl;
+    pushToast(
+      crossProvider
+        ? `已切换到 ${m.name}；该服务商的 API Key 如未配置，请到「自定义配置」里补上`
+        : `大模型已切换为 ${m.name}`,
+      'success'
+    );
+  };
+
+  return (
+    <div ref={wrapRef} className={`relative shrink-0 ${className || ''}`}>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        title="选择大语言模型"
+        className={`flex h-7 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-[11px] transition-colors ${
+          ready
+            ? 'border-white/[0.1] bg-white/[0.05] text-zinc-200 hover:bg-white/[0.1]'
+            : 'border-amber-400/35 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20'
+        }`}
+      >
+        <span
+          className="h-2 w-2 rounded-full"
+          style={{ background: active?.dot || (ready ? '#4f8ef7' : '#f59e0b') }}
+        />
+        <span className="max-w-[128px] truncate">{label}</span>
+        <ChevronDown className={`h-3 w-3 opacity-70 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+
+      {open && (
+        <div className="absolute bottom-[calc(100%+6px)] right-0 z-[70] w-[286px] rounded-[14px] libtv-glass p-1.5">
+          <div className="px-2 py-1 text-[10.5px] text-zinc-500">
+            大语言模型 · 创作Agent / 提示词润色
+          </div>
+          {LLM_MODEL_CATALOG.map((m) => {
+            const isActive =
+              ready && m.model === llmConfig?.model && m.baseUrl === llmConfig?.baseUrl;
+            return (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => pick(m)}
+                className={`flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left transition-colors ${
+                  isActive ? 'bg-sky-500/15' : 'hover:bg-white/[0.07]'
+                }`}
+              >
+                <span className="mt-1 h-2 w-2 shrink-0 rounded-full" style={{ background: m.dot }} />
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-1.5">
+                    <span className="truncate text-[12px] text-zinc-100">{m.name}</span>
+                    {m.badge && (
+                      <span
+                        className={`shrink-0 rounded px-1 py-0.5 text-[9px] ${
+                          m.badge === 'free'
+                            ? 'bg-emerald-500/15 text-emerald-300'
+                            : m.badge === 'new'
+                              ? 'bg-sky-500/15 text-sky-300'
+                              : 'bg-violet-500/15 text-violet-300'
+                        }`}
+                      >
+                        {BADGE_LABEL[m.badge]}
+                      </span>
+                    )}
+                    {isActive && <Check className="ml-auto h-3 w-3 text-sky-300" />}
+                  </span>
+                  <span className="mt-0.5 block line-clamp-2 text-[10.5px] leading-snug text-zinc-500">
+                    {m.description}
+                  </span>
+                </span>
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false);
+              setHardwareModalOpen(true, 'llm');
+            }}
+            className="mt-1 flex w-full items-center gap-1.5 rounded-lg border-t border-white/[0.06] px-2 py-2 text-left text-[11.5px] text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-200"
+          >
+            <Settings2 className="h-3.5 w-3.5" /> 自定义配置（BaseURL / Key / 模型名）
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};

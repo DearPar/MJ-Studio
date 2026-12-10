@@ -97,6 +97,7 @@ html[data-theme='light'] { --canvas-bg: #e8edf4; --canvas-dot: rgba(15,23,42,0.1
 [data-theme='light'] .bg-white\/8 { background-color: rgba(15,23,42,0.04) !important; }
 [data-theme='light'] .bg-white\/\[0\.025\] { background-color: rgba(15,23,42,0.04) !important; }
 [data-theme='light'] .bg-white\/\[0\.02\] { background-color: rgba(15,23,42,0.04) !important; }
+[data-theme='light'] .bg-white\/\[0\.035\] { background-color: rgba(15,23,42,0.04) !important; }
 [data-theme='light'] .bg-white\/\[0\.03\] { background-color: rgba(15,23,42,0.04) !important; }
 [data-theme='light'] .bg-white\/\[0\.04\] { background-color: rgba(15,23,42,0.04) !important; }
 [data-theme='light'] .bg-white\/\[0\.05\] { background-color: rgba(15,23,42,0.04) !important; }

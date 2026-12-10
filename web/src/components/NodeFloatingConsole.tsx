@@ -9,6 +9,7 @@ import {
   Clapperboard,
   Maximize2,
   Minimize2,
+  Zap,
   ChevronDown,
   Sparkles,
   Languages,
@@ -41,6 +42,7 @@ import { api } from '../services/api';
 import { useHardware } from '../hooks/useHardware';
 import { findModelOption, listModelOptions } from '../utils/modelCatalog';
 import { PromptStudioModal } from './PromptStudioModal';
+import { ModelPickerChip } from './ModelPickerChip';
 
 interface Props {
   node: CanvasNode;
@@ -925,35 +927,6 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
               <Users className="h-3.5 w-3.5" /> 角色库
             </button>
 
-            <div className="relative" data-console-pop="templates">
-              <button
-                type="button"
-                onClick={() => toggleMenu('templates')}
-                className="flex items-center gap-1 rounded-lg px-2 py-1 transition-colors hover:bg-white/[0.08] hover:text-white"
-              >
-                <BookOpen className="h-3.5 w-3.5" /> 预设提示词
-              </button>
-              {openMenu === 'templates' && (
-                <div className={`absolute ${topPopDir} left-0 z-50 w-[320px] rounded-[14px] libtv-glass p-2`}>
-                  <div className="mb-1 px-2 text-[11px] text-zinc-500">MiniMax H3 电影级提示词模板</div>
-                  {PROMPT_TEMPLATES.map((tpl) => (
-                    <button
-                      key={tpl.title}
-                      type="button"
-                      onClick={() => {
-                        updateNode(node.id, { prompt: tpl.prompt });
-                        setOpenMenu(null);
-                      }}
-                      className="mb-1 w-full rounded-xl p-2 text-left transition-colors hover:bg-white/[0.08]"
-                    >
-                      <div className="text-[12px] font-medium text-zinc-100">{tpl.title}</div>
-                      <div className="mt-0.5 line-clamp-2 text-[11px] text-zinc-500">{tpl.prompt}</div>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
             <div className="relative" data-console-pop="more">
               <button
                 type="button"
@@ -1001,14 +974,6 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
               className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 transition-colors hover:bg-white/[0.08] hover:text-zinc-100"
             >
               <Clapperboard className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              title={expanded ? '收起输入框' : '展开输入框'}
-              onClick={() => setExpanded((v) => !v)}
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 transition-colors hover:bg-white/[0.08] hover:text-zinc-100"
-            >
-              {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
             </button>
           </div>
         </div>
@@ -1156,44 +1121,96 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
           </div>
         )}
 
-        {/* Layer 2C: Prompt Textarea + @ Mention Autocomplete (positioned cleanly BELOW prompt, never hiding top pills) */}
-        <div className="relative px-3.5 py-2.5">
-          <textarea
-            ref={textareaRef}
-            rows={expanded ? 7 : 3}
-            value={node.prompt || ''}
-            onChange={(e) => handlePromptChange(e.target.value)}
-            onFocus={() => {
-              setOpenMenu(null);
-              setOpenPresetCat(null);
-            }}
-            onBlur={() => setTimeout(() => setMentionQuery(null), 160)}
-            placeholder="描述你想要生成的画面，@ 引用素材（支持输入 @ 自动关联画布节点或角色库）"
-            className="w-full resize-none bg-transparent text-[13px] leading-relaxed text-zinc-100 placeholder-zinc-500 outline-none select-text"
-          />
-
-          {mentionQuery !== null && (
-            <div className="absolute left-3.5 top-[calc(100%+58px)] z-50 max-h-[190px] w-[276px] overflow-y-auto rounded-[14px] libtv-glass p-1.5 shadow-2xl">
-              <div className="px-2 py-1 text-[10.5px] text-zinc-400">引用画布节点或角色库资产</div>
-              {mentionCandidates.length === 0 ? (
-                <div className="px-2 py-2.5 text-center text-[11.5px] text-zinc-500">无匹配素材</div>
-              ) : (
-                mentionCandidates.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onMouseDown={(e) => { e.preventDefault(); insertMention(item); }}
-                    className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-[12px] text-zinc-200 hover:bg-white/[0.08]"
-                  >
-                    <span className="truncate">@{item.label}</span>
-                    <span className="ml-2 shrink-0 rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] text-sky-300">
-                      {item.badge}
-                    </span>
-                  </button>
-                ))
+        {/* Layer 2C: Prompt Composer Card（对齐参考图：预设提示词 / 展开 / 底部模型与步数） */}
+        <div className="mx-3.5 mb-2.5 rounded-2xl border border-white/[0.09] bg-white/[0.035]">
+          <div className="flex items-center justify-between px-2.5 pt-2">
+            <div className="relative" data-console-pop="templates">
+              <button
+                type="button"
+                onClick={() => toggleMenu('templates')}
+                className="flex items-center gap-1.5 rounded-full border border-white/[0.09] bg-white/[0.05] px-2.5 py-1 text-[11px] text-zinc-300 transition-colors hover:bg-white/[0.1] hover:text-white"
+              >
+                <BookOpen className="h-3 w-3" /> 预设提示词
+                <span className="h-1.5 w-1.5 rounded-full bg-sky-400" />
+              </button>
+              {openMenu === 'templates' && (
+                <div className="absolute left-0 top-[calc(100%+6px)] z-50 w-[320px] rounded-[14px] libtv-glass p-2">
+                  <div className="mb-1 px-2 text-[11px] text-zinc-500">MiniMax H3 电影级提示词模板</div>
+                  {PROMPT_TEMPLATES.map((tpl) => (
+                    <button
+                      key={tpl.title}
+                      type="button"
+                      onClick={() => {
+                        updateNode(node.id, { prompt: tpl.prompt });
+                        setOpenMenu(null);
+                      }}
+                      className="mb-1 w-full rounded-xl p-2 text-left transition-colors hover:bg-white/[0.08]"
+                    >
+                      <div className="text-[12px] font-medium text-zinc-100">{tpl.title}</div>
+                      <div className="mt-0.5 line-clamp-2 text-[11px] text-zinc-500">{tpl.prompt}</div>
+                    </button>
+                  ))}
+                </div>
               )}
             </div>
-          )}
+            <button
+              type="button"
+              title={expanded ? '收起输入框' : '展开输入框'}
+              onClick={() => setExpanded((v) => !v)}
+              className="flex h-6 w-6 items-center justify-center rounded-lg text-zinc-400 transition-colors hover:bg-white/[0.08] hover:text-zinc-100"
+            >
+              {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+            </button>
+          </div>
+
+          <div className="relative px-3.5 py-2">
+            <textarea
+              ref={textareaRef}
+              rows={expanded ? 7 : 3}
+              value={node.prompt || ''}
+              onChange={(e) => handlePromptChange(e.target.value)}
+              onFocus={() => {
+                setOpenMenu(null);
+                setOpenPresetCat(null);
+              }}
+              onBlur={() => setTimeout(() => setMentionQuery(null), 160)}
+              placeholder="写下你想讲的故事、场景或角色设定。例如：一个来自未来的机器人，在城市屋顶看星星。"
+              className="w-full resize-none bg-transparent text-[13px] leading-relaxed text-zinc-100 placeholder-zinc-500 outline-none select-text"
+            />
+
+            {mentionQuery !== null && (
+              <div className="absolute left-0 top-[calc(100%+4px)] z-50 max-h-[190px] w-[276px] overflow-y-auto rounded-[14px] libtv-glass p-1.5 shadow-2xl">
+                <div className="px-2 py-1 text-[10.5px] text-zinc-400">引用画布节点或角色库资产</div>
+                {mentionCandidates.length === 0 ? (
+                  <div className="px-2 py-2.5 text-center text-[11.5px] text-zinc-500">无匹配素材</div>
+                ) : (
+                  mentionCandidates.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onMouseDown={(e) => { e.preventDefault(); insertMention(item); }}
+                      className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-[12px] text-zinc-200 hover:bg-white/[0.08]"
+                    >
+                      <span className="truncate">@{item.label}</span>
+                      <span className="ml-2 shrink-0 rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] text-sky-300">
+                        {item.badge}
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between px-2.5 pb-2">
+            <ModelPickerChip />
+            <span
+              title="采样步数（可在高级参数中调整）"
+              className="flex items-center gap-1 rounded-full bg-white/[0.05] px-2 py-0.5 text-[10.5px] text-zinc-400"
+            >
+              <Zap className="h-3 w-3 text-amber-300" /> {node.advanced?.steps || activeModel.steps}
+            </span>
+          </div>
         </div>
 
         {/* ===== LAYER 3: Single-Row Compact Params & Generate Trigger Bar ===== */}
