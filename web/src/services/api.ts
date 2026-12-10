@@ -310,6 +310,8 @@ export const api = {
   getLlmConfig: () => jsonReq<{ config: LlmConfig }>('/api/llm/config'),
   saveLlmConfig: (cfg: Partial<LlmConfig>) =>
     jsonReq<{ config: LlmConfig }>('/api/llm/config', { method: 'POST', body: JSON.stringify(cfg) }),
+  localLlmModels: () =>
+    jsonReq<{ providers: Array<{ id: string; label: string; baseUrl: string; models: string[] }> }>('/api/llm/local-models'),
   testLlmConnection: (cfg?: Partial<LlmConfig>) =>
     jsonReq<{ ok: boolean; provider?: string; latencyMs?: number; sampleReply?: string; error?: string }>('/api/llm/test', {
       method: 'POST',

@@ -55,8 +55,11 @@ async function tryOllamaChat(systemPrompt, userPrompt) {
   }
 }
 
+const LOCAL_LLM_URL_RE = /^https?:\/\/(127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\])(:\d+)?/i;
+
 async function tryCustomLlmChat(llmConfig, systemPrompt, userPrompt) {
-  if (!llmConfig?.enabled || !llmConfig?.baseUrl || !llmConfig?.apiKey || !llmConfig?.model) {
+  const keyOk = Boolean(llmConfig?.apiKey) || LOCAL_LLM_URL_RE.test(llmConfig?.baseUrl || '');
+  if (!llmConfig?.enabled || !llmConfig?.baseUrl || !keyOk || !llmConfig?.model) {
     return null;
   }
   try {
@@ -89,7 +92,8 @@ export async function callConfiguredLLM(llmConfig, systemPrompt, userPrompt) {
 
 export async function testLlmConnection(llmConfig) {
   const t0 = Date.now();
-  if (llmConfig?.enabled && llmConfig?.baseUrl && llmConfig?.apiKey && llmConfig?.model) {
+  const keyOk = Boolean(llmConfig?.apiKey) || LOCAL_LLM_URL_RE.test(llmConfig?.baseUrl || '');
+  if (llmConfig?.enabled && llmConfig?.baseUrl && keyOk && llmConfig?.model) {
     try {
       const r = await chatComplete(llmConfig, {
         user: '请回复：连接成功',

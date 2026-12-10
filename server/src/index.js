@@ -1449,6 +1449,40 @@ app.post('/api/llm/config', (req, res) => {
   res.json({ config });
 });
 
+// ---- 本地 LLM 探测：Ollama / LM Studio（仅在真正检测到时返回，未运行则返回空数组） ----
+app.get('/api/llm/local-models', async (_req, res) => {
+  const providers = [];
+  const probe = async (id, label, listUrl, baseUrl, parse) => {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 1500);
+      const r = await fetch(listUrl, { signal: ctrl.signal });
+      clearTimeout(timer);
+      if (!r.ok) return;
+      const data = await r.json();
+      const models = Array.from(new Set((parse(data) || []).map((m) => String(m || '').trim()).filter(Boolean)));
+      if (models.length) providers.push({ id, label, baseUrl, models: models.slice(0, 40) });
+    } catch {
+      // 服务未启动：不报错，不展示
+    }
+  };
+  await probe(
+    'ollama',
+    '本地 Ollama',
+    'http://127.0.0.1:11434/api/tags',
+    'http://127.0.0.1:11434/v1',
+    (d) => (d.models || []).map((m) => String(m.name || '').replace(/:latest$/, ''))
+  );
+  await probe(
+    'lmstudio',
+    'LM Studio',
+    'http://127.0.0.1:1234/v1/models',
+    'http://127.0.0.1:1234/v1',
+    (d) => (d.data || []).map((m) => m.id)
+  );
+  res.json({ providers });
+});
+
 app.post('/api/llm/test', async (req, res) => {
   const cfg = req.body && Object.keys(req.body).length > 0 ? req.body : assetStore.getLlmConfig();
   res.json(await testLlmConnection(cfg));

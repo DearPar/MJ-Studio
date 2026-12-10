@@ -30,7 +30,7 @@ function buildOpenAiRequest(cfg, { system, user, maxTokens, temperature }) {
     endpoint,
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${cfg.apiKey}`,
+      Authorization: `Bearer ${cfg.apiKey || 'local'}`,
     },
     body: {
       model: cfg.model,
@@ -79,7 +79,9 @@ function buildAnthropicRequest(cfg, { system, user, maxTokens, temperature }) {
  * @throws  Error 带 status 字段，便于上层区分「配置错误」与「网络错误」
  */
 export async function chatComplete(cfg, options = {}) {
-  if (!cfg?.baseUrl || !cfg?.apiKey || !cfg?.model) {
+  // 本机推理服务（Ollama / LM Studio）不需要 API Key
+  const isLocalBase = /^https?:\/\/(127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\])(:\d+)?/i.test(cfg?.baseUrl || '');
+  if (!cfg?.baseUrl || !cfg?.model || (!cfg?.apiKey && !isLocalBase)) {
     const err = new Error('LLM 配置不完整（需要 baseUrl / apiKey / model）');
     err.code = 'LLM_CONFIG_INCOMPLETE';
     throw err;

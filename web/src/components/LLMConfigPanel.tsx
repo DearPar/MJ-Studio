@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, AlertCircle, Sparkles } from 'lucide-react';
+import { CheckCircle2, AlertCircle, Sparkles, HardDrive, RefreshCw } from 'lucide-react';
 import { useStudioStore } from '../store/studioStore';
 import { api } from '../services/api';
 
@@ -11,7 +11,8 @@ const LLM_PRESETS = [
   { label: '硅基流动', providerName: 'SiliconFlow', baseUrl: 'https://api.siliconflow.cn/v1', model: 'Qwen/Qwen2.5-72B-Instruct', protocol: 'openai' as const },
   { label: '智谱 GLM', providerName: 'Zhipu', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4-plus', protocol: 'openai' as const },
   { label: 'MiniMax 云端', providerName: 'MiniMax', baseUrl: 'https://api.minimax.chat/v1', model: 'MiniMax-Text-01', protocol: 'openai' as const },
-  { label: '本地 Ollama', providerName: 'Ollama', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:14b', protocol: 'openai' as const },
+  { label: '本地 Ollama', providerName: 'Ollama', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen3:14b', protocol: 'openai' as const },
+  { label: 'LM Studio', providerName: 'LM Studio', baseUrl: 'http://127.0.0.1:1234/v1', model: 'qwen3-14b', protocol: 'openai' as const },
 ];
 
 export function LLMConfigPanel() {
@@ -27,6 +28,8 @@ export function LLMConfigPanel() {
   const [model, setModel] = useState('deepseek-chat');
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [locals, setLocals] = useState<Array<{ id: string; label: string; baseUrl: string; models: string[] }>>([]);
+  const [probing, setProbing] = useState(false);
 
   useEffect(() => {
     if (!llmConfig) return;
@@ -37,6 +40,24 @@ export function LLMConfigPanel() {
     setApiKey(llmConfig.apiKey || '');
     setModel(llmConfig.model || 'deepseek-chat');
   }, [llmConfig]);
+
+  const probeLocal = async () => {
+    setProbing(true);
+    try {
+      const r = await api.localLlmModels();
+      setLocals(r.providers || []);
+      pushToast(
+        r.providers?.length
+          ? `检测到 ${r.providers.reduce((n, p) => n + p.models.length, 0)} 个本地模型`
+          : '未检测到本地模型：请先启动 Ollama（ollama serve）或 LM Studio 的本地服务',
+        r.providers?.length ? 'success' : 'info'
+      );
+    } catch {
+      pushToast('本地模型检测失败', 'error');
+    } finally {
+      setProbing(false);
+    }
+  };
 
   const handleTest = async () => {
     setTesting(true);
@@ -112,6 +133,39 @@ export function LLMConfigPanel() {
               {p.label}
             </button>
           ))}
+        </div>
+
+        {/* 本机模型检测（Ollama / LM Studio） */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={probeLocal}
+            disabled={probing}
+            className="flex items-center gap-1 rounded-lg border border-emerald-400/30 bg-emerald-500/10 px-2 py-1 text-[10.5px] text-emerald-200 hover:bg-emerald-500/20 disabled:opacity-60"
+          >
+            {probing ? <RefreshCw className="h-3 w-3 animate-spin" /> : <HardDrive className="h-3 w-3" />}
+            {probing ? '检测中…' : '检测本机模型'}
+          </button>
+          {locals.map((p) =>
+            p.models.slice(0, 6).map((m) => (
+              <button
+                key={p.id + m}
+                type="button"
+                onClick={() => {
+                  setEnabled(true);
+                  setProvider(p.label);
+                  setBaseUrl(p.baseUrl);
+                  setModel(m);
+                  setProtocol('openai');
+                  setTestResult(null);
+                }}
+                className="rounded-lg border border-white/[0.08] bg-white/[0.04] px-2 py-1 text-[10.5px] text-zinc-300 hover:border-emerald-400/40 hover:text-white"
+                title={`${p.label} · ${m}`}
+              >
+                {m}
+              </button>
+            ))
+          )}
         </div>
 
         <div className="space-y-2">

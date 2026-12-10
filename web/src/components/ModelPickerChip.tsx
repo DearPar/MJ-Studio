@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Check, Settings2 } from 'lucide-react';
+import { ChevronDown, Check, Settings2, HardDrive } from 'lucide-react';
+import { api } from '../services/api';
 import { useStudioStore } from '../store/studioStore';
 import { LLM_MODEL_CATALOG, BADGE_LABEL } from '../data/llmModels';
 import type { LlmModelEntry } from '../data/llmModels';
@@ -14,6 +15,8 @@ export const ModelPickerChip: React.FC<{ className?: string }> = ({ className })
   const setHardwareModalOpen = useStudioStore((s) => s.setHardwareModalOpen);
   const pushToast = useStudioStore((s) => s.pushToast);
   const [open, setOpen] = useState(false);
+  const [locals, setLocals] = useState<Array<{ id: string; label: string; baseUrl: string; models: string[] }>>([]);
+  const [probing, setProbing] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
 
   const ready = Boolean(llmConfig?.enabled && llmConfig?.baseUrl && llmConfig?.model);
@@ -25,9 +28,20 @@ export const ModelPickerChip: React.FC<{ className?: string }> = ({ className })
   const providerModels = llmConfig?.baseUrl
     ? LLM_MODEL_CATALOG.filter((m) => m.baseUrl === llmConfig.baseUrl)
     : [];
+  // 当前模型是否已在「本地模型」区块中出现（避免再渲染一次「自定义」重复行）
+  const isLocalActive = locals.some(
+    (p) => p.baseUrl === llmConfig?.baseUrl && p.models.includes(llmConfig?.model || '')
+  );
 
   useEffect(() => {
     if (!open) return;
+    // 打开时探测本机 Ollama / LM Studio（未运行则不显示任何本地条目）
+    setProbing(true);
+    api
+      .localLlmModels()
+      .then((r) => setLocals(r.providers || []))
+      .catch(() => setLocals([]))
+      .finally(() => setProbing(false));
     const onDown = (e: MouseEvent) => {
       if (!wrapRef.current?.contains(e.target as HTMLElement)) setOpen(false);
     };
@@ -41,6 +55,18 @@ export const ModelPickerChip: React.FC<{ className?: string }> = ({ className })
       document.removeEventListener('keydown', onKey);
     };
   }, [open]);
+
+  const pickLocal = async (p: { label: string; baseUrl: string }, model: string) => {
+    await saveLlmConfig({
+      enabled: true,
+      protocol: 'openai',
+      providerName: p.label,
+      baseUrl: p.baseUrl,
+      model,
+    });
+    setOpen(false);
+    pushToast(`已切换到 ${p.label} · ${model}（本地推理，数据不出机器）`, 'success');
+  };
 
   const pick = async (m: LlmModelEntry) => {
     const prevBase = llmConfig?.baseUrl || '';
@@ -129,7 +155,41 @@ export const ModelPickerChip: React.FC<{ className?: string }> = ({ className })
               </button>
             );
           })}
-          {ready && !active && (
+          {(probing || locals.length > 0) && (
+            <>
+              <div className="mt-1 flex items-center gap-1 border-t border-white/[0.06] px-2 pt-1.5 text-[10.5px] text-zinc-500">
+                <HardDrive className="h-3 w-3" /> 本地模型（本机检测）
+              </div>
+              {probing && locals.length === 0 && (
+                <div className="px-2 pb-1 text-[11px] text-zinc-500">正在检测 Ollama / LM Studio…</div>
+              )}
+              {locals.map((p) => (
+                <div key={p.id} className="pb-1">
+                  {p.models.slice(0, 10).map((m) => {
+                    const isActiveLocal = ready && llmConfig?.baseUrl === p.baseUrl && llmConfig?.model === m;
+                    return (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => pickLocal(p, m)}
+                        className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors ${
+                          isActiveLocal ? 'bg-sky-500/15' : 'hover:bg-white/[0.07]'
+                        }`}
+                      >
+                        <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400" />
+                        <span className="min-w-0 flex-1 truncate text-[12px] text-zinc-100">{m}</span>
+                        <span className="shrink-0 rounded bg-emerald-500/15 px-1 py-0.5 text-[9px] text-emerald-300">
+                          {p.label}
+                        </span>
+                        {isActiveLocal && <Check className="h-3 w-3 shrink-0 text-sky-300" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </>
+          )}
+          {ready && !active && !isLocalActive && (
             <button
               type="button"
               onClick={() => setOpen(false)}
