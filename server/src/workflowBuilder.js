@@ -34,6 +34,13 @@ export function estimateVramGB({ kind, modelPreset = '', aspect = '16:9', resolu
   if (mode === 'upscale_seedvr2') return kind === 'video' ? 10.2 : 6.8;
   if (mode === 'upscale_kandinsky') return kind === 'video' ? 10.5 : 7.2;
   if (mode === 'upscale_relayvsr') return 9.4;
+  // 万相 A14B：high+low 双 fp8 各约 14GB 常驻 + 激活随像素×帧数增长
+  if (kind === 'video' && String(modelPreset).includes('14b')) {
+    const [w, h] = resolveWan14Dimensions(aspect, tier);
+    const frames = alignWan14Frames(duration, 16);
+    const factor = (w * h * frames) / (640 * 640 * 81);
+    return Number(Math.min(48, 28.5 + 1.5 + 2.2 * factor).toFixed(1));
+  }
   // 万相 5B：9.3G fp16 权重常驻 + 激活随像素×帧数增长
   if (kind === 'video' && String(modelPreset).startsWith('wan22')) {
     const [w, h] = resolveWanDimensions(aspect, tier);
@@ -544,6 +551,226 @@ export function buildWan22VideoPrompt(params, availableModels = {}) {
   };
 }
 
+/* ------------------------------------------------------------------ */
+/* 万相 Wan2.2 A14B：high+low 双模型两段采样（t2v / i2v / flf2v）        */
+/* 对齐官方 video_wan2_2_14B_{t2v,i2v,flf2v}.json                       */
+/* ------------------------------------------------------------------ */
+
+const WAN14_TIER_SIZES = {
+  '384P': [640, 384],
+  '480P': [832, 480],
+  '544P': [960, 544],
+  '768P': [1280, 704],
+};
+
+/** 14B 走 16fps，帧数同样要 4k+1（5s → 81 帧） */
+export function alignWan14Frames(durationSec = 5, fps = 16) {
+  const sec = Math.max(1, Math.min(10, Number(durationSec) || 5));
+  const k = Math.max(1, Math.round((sec * fps - 1) / 4));
+  return k * 4 + 1;
+}
+
+export function resolveWan14Dimensions(aspect = '16:9', resolutionTier = '480P') {
+  const [baseW, baseH] = WAN14_TIER_SIZES[resolutionTier] || WAN14_TIER_SIZES['480P'];
+  const snap32 = (v) => Math.max(256, Math.round(Number(v) / 32) * 32);
+  switch (aspect) {
+    case '9:16':
+      return [snap32(baseH), snap32(baseW)];
+    case '1:1':
+      return [snap32(baseH), snap32(baseH)];
+    case '21:9':
+      return [snap32((baseH * 21) / 9), snap32(baseH)];
+    case 'Auto':
+    case '16:9':
+    default:
+      return [snap32(baseW), snap32(baseH)];
+  }
+}
+
+function resolveWan14Asset(list, expected, kindLabel) {
+  const hit = resolveExplicitModelFile(list, expected);
+  if (!hit) {
+    throw new Error(`缺少万相 14B 所需${kindLabel}：${expected}。请先在 ModelScope（Comfy-Org/Wan_2.2_ComfyUI_Repackaged）下载后再生成。`);
+  }
+  return hit;
+}
+
+export function buildWan2214BVideoPrompt(params, availableModels = {}) {
+  const {
+    prompt = 'Cinematic natural scene with smooth camera movement.',
+    negativePrompt = WAN_DEFAULT_NEGATIVE,
+    mode = 't2v',
+    aspect = '16:9',
+    resolution = '480P',
+    duration = 5,
+    seed = Math.floor(Math.random() * 1e9),
+    quality = 'fast', // 'fast' = 4步 lightx2v ；'quality' = 20步原版
+    cfg,
+    shift,
+    firstFrameComfyName = null,
+    lastFrameComfyName = null,
+    filenamePrefix = 'LibTV-Wan14/wan14_shot',
+  } = params;
+
+  const isFast = String(quality) !== 'quality';
+  const useFirstFrame = ['i2v', 'flf2v'].includes(mode) && Boolean(firstFrameComfyName);
+  const useLastFrame = mode === 'flf2v' && Boolean(lastFrameComfyName);
+  // 首尾帧/图生走 i2v 双模型，纯文生走 t2v 双模型
+  const family = useFirstFrame || useLastFrame ? 'i2v' : 't2v';
+
+  const hiUnet = resolveWan14Asset(
+    availableModels.unets,
+    family === 'i2v' ? 'wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors' : 'wan2.2_t2v_high_noise_14B_fp8_scaled.safetensors',
+    '高噪阶段 UNet'
+  );
+  const loUnet = resolveWan14Asset(
+    availableModels.unets,
+    family === 'i2v' ? 'wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors' : 'wan2.2_t2v_low_noise_14B_fp8_scaled.safetensors',
+    '低噪阶段 UNet'
+  );
+  const clipFile = resolveWan14Asset(availableModels.clips, 'umt5_xxl_fp8_e4m3fn_scaled.safetensors', '文本编码器');
+  // 官方 14B 图用的是 Wan2.1 VAE（不是 5B 的 wan2.2_vae）
+  const vaeFile = resolveWan14Asset(availableModels.vaes, 'wan_2.1_vae.safetensors', 'VAE');
+
+  const hiLoraName = family === 'i2v' ? 'wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors' : 'wan2.2_t2v_lightx2v_4steps_lora_v1.1_high_noise.safetensors';
+  const loLoraName = family === 'i2v' ? 'wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors' : 'wan2.2_t2v_lightx2v_4steps_lora_v1.1_low_noise.safetensors';
+  let hiLoraFile = null;
+  let loLoraFile = null;
+  if (isFast) {
+    hiLoraFile = resolveWan14Asset(availableModels.loras, hiLoraName, 'lightx2v 高噪 LoRA');
+    loLoraFile = resolveWan14Asset(availableModels.loras, loLoraName, 'lightx2v 低噪 LoRA');
+  }
+
+  const [width, height] = resolveWan14Dimensions(aspect, resolution);
+  const length = alignWan14Frames(duration, 16);
+  const totalSteps = isFast ? 4 : 20;
+  const midStep = totalSteps / 2;
+  const resolvedCfg = Number(cfg) || (isFast ? 1.0 : 4.0);
+  const resolvedShift = Number(shift) || (isFast ? 5.0 : 8.0);
+
+  const modelHi = { class_type: 'UNETLoader', inputs: { unet_name: hiUnet, weight_dtype: 'default' } };
+  const modelLo = { class_type: 'UNETLoader', inputs: { unet_name: loUnet, weight_dtype: 'default' } };
+  const graph = {
+    '1': modelHi,
+    '2': modelLo,
+    '3': { class_type: 'CLIPLoader', inputs: { clip_name: clipFile, type: 'wan', device: 'default' } },
+    '4': { class_type: 'VAELoader', inputs: { vae_name: vaeFile } },
+  };
+  let hiRef = ['1', 0];
+  let loRef = ['2', 0];
+  if (isFast) {
+    graph['5'] = { class_type: 'LoraLoaderModelOnly', inputs: { model: hiRef, lora_name: hiLoraFile, strength_model: 1.0 } };
+    graph['6'] = { class_type: 'LoraLoaderModelOnly', inputs: { model: loRef, lora_name: loLoraFile, strength_model: 1.0 } };
+    hiRef = ['5', 0];
+    loRef = ['6', 0];
+  }
+  graph['7'] = { class_type: 'ModelSamplingSD3', inputs: { model: hiRef, shift: resolvedShift } };
+  graph['8'] = { class_type: 'ModelSamplingSD3', inputs: { model: loRef, shift: resolvedShift } };
+  graph['9'] = { class_type: 'CLIPTextEncode', inputs: { text: prompt, clip: ['3', 0] } };
+  graph['10'] = { class_type: 'CLIPTextEncode', inputs: { text: negativePrompt || WAN_DEFAULT_NEGATIVE, clip: ['3', 0] } };
+
+  // 起始潜空间：t2v 空潜 / i2v 首帧 / flf2v 首尾帧
+  if (mode === 'flf2v' && useFirstFrame && useLastFrame) {
+    graph['11'] = {
+      class_type: 'WanFirstLastFrameToVideo',
+      inputs: {
+        positive: ['9', 0],
+        negative: ['10', 0],
+        vae: ['4', 0],
+        width,
+        height,
+        length,
+        batch_size: 1,
+        start_image: ['17', 0],
+        end_image: ['18', 0],
+      },
+    };
+    graph['17'] = { class_type: 'LoadImage', inputs: { image: firstFrameComfyName } };
+    graph['18'] = { class_type: 'LoadImage', inputs: { image: lastFrameComfyName } };
+  } else if (useFirstFrame) {
+    graph['11'] = {
+      class_type: 'Wan22ImageToVideoLatent',
+      inputs: {
+        vae: ['4', 0],
+        width,
+        height,
+        length,
+        batch_size: 1,
+        start_image: ['17', 0],
+      },
+    };
+    graph['17'] = { class_type: 'LoadImage', inputs: { image: firstFrameComfyName } };
+  } else {
+    graph['11'] = { class_type: 'EmptyHunyuanLatentVideo', inputs: { width, height, length, batch_size: 1 } };
+  }
+
+  graph['12'] = {
+    class_type: 'KSamplerAdvanced',
+    inputs: {
+      model: ['7', 0],
+      add_noise: 'enable',
+      noise_seed: Math.floor(Number(seed) || 0),
+      steps: totalSteps,
+      cfg: resolvedCfg,
+      sampler_name: 'euler',
+      scheduler: 'simple',
+      positive: ['9', 0],
+      negative: ['10', 0],
+      latent_image: ['11', 0],
+      start_at_step: 0,
+      end_at_step: midStep,
+      return_with_leftover_noise: 'enable',
+    },
+  };
+  graph['13'] = {
+    class_type: 'KSamplerAdvanced',
+    inputs: {
+      model: ['8', 0],
+      add_noise: 'disable',
+      noise_seed: 0,
+      steps: totalSteps,
+      cfg: resolvedCfg,
+      sampler_name: 'euler',
+      scheduler: 'simple',
+      positive: ['9', 0],
+      negative: ['10', 0],
+      latent_image: ['12', 0],
+      start_at_step: midStep,
+      end_at_step: totalSteps,
+      return_with_leftover_noise: 'disable',
+    },
+  };
+  graph['14'] = { class_type: 'VAEDecode', inputs: { samples: ['13', 0], vae: ['4', 0] } };
+  graph['15'] = { class_type: 'CreateVideo', inputs: { images: ['14', 0], fps: 16 } };
+  graph['16'] = {
+    class_type: 'SaveVideo',
+    inputs: { video: ['15', 0], filename_prefix: filenamePrefix, format: 'auto', codec: 'auto' },
+  };
+
+  const resolvedMode = useLastFrame && useFirstFrame ? 'flf2v' : useFirstFrame ? 'i2v' : 't2v';
+  return {
+    prompt: graph,
+    meta: {
+      width,
+      height,
+      length,
+      fps: 16,
+      durationSec: Number((length / 16).toFixed(2)),
+      steps: totalSteps,
+      cfg: resolvedCfg,
+      shift: resolvedShift,
+      quality: isFast ? 'fast-4step-lightx2v' : 'quality-20step',
+      hiUnetFile: hiUnet,
+      loUnetFile: loUnet,
+      clipFile,
+      vaeFile,
+      engine: 'Wan2.2-A14B',
+      mode: resolvedMode,
+      hasAudio: false,
+    },
+  };
+}
+
 export function buildVideoApiPrompt(params, availableModels = {}) {
   if (params.mode === 'upscale_seedvr2') {
     return buildSeedVR2VideoUpscalePrompt(params, availableModels);
@@ -553,6 +780,9 @@ export function buildVideoApiPrompt(params, availableModels = {}) {
   }
   if (params.mode === 'upscale_relayvsr') {
     return buildRelayVSRVideoUpscalePrompt(params, availableModels);
+  }
+  if (String(params.modelPreset || '').includes('14b')) {
+    return buildWan2214BVideoPrompt(params, availableModels);
   }
   if (String(params.modelPreset || '').startsWith('wan22')) {
     return buildWan22VideoPrompt(params, availableModels);

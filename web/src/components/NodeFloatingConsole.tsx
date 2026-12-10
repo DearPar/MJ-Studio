@@ -62,6 +62,13 @@ function alignWanFramesLocal(sec: number) {
   return k * 4 + 1;
 }
 
+/** 万相 14B 走 16fps，帧数同样 4k+1 */
+function alignWan14FramesLocal(sec: number) {
+  const clamped = Math.max(1, Math.min(15, Number(sec || 5)));
+  const k = Math.max(1, Math.round((clamped * 16 - 1) / 4));
+  return k * 4 + 1;
+}
+
 function estimateLocalVram(node: CanvasNode) {
   const mode = node.kind === 'video' ? node.videoMode : node.imageMode;
   if (mode === 'upscale_seedvr2') return node.kind === 'video' ? '10.2' : '6.8';
@@ -86,6 +93,11 @@ function estimateLocalVram(node: CanvasNode) {
     if (node.aspect === '9:16') [w, h] = [baseH, baseW];
     else if (node.aspect === '1:1') [w, h] = [baseH, baseH];
     else if (node.aspect === '21:9') [w, h] = [Math.round((baseH * 21) / 9), baseH];
+    if ((node.modelPreset || '').includes('14b')) {
+      const frames14 = alignWan14FramesLocal(node.clipDuration || 5);
+      const factor14 = (w * h * frames14) / (640 * 640 * 81);
+      return Math.min(48, 28.5 + 1.5 + 2.2 * factor14).toFixed(1);
+    }
     const frames = alignWanFramesLocal(node.clipDuration || 2);
     const factor = (w * h * frames) / (832 * 480 * 49);
     return Math.min(20, 9.3 + 0.9 + 1.4 * factor).toFixed(1);
@@ -692,8 +704,11 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
   const isBusy = node.status === 'running' || node.status === 'queued';
 
   const vramEstimate = estimateLocalVram(node);
+  const isWan14Node = (node.modelPreset || '').includes('14b');
   const alignedFrames = (node.modelPreset || '').startsWith('wan22')
-    ? alignWanFramesLocal(node.clipDuration || 2)
+    ? isWan14Node
+      ? alignWan14FramesLocal(node.clipDuration || 5)
+      : alignWanFramesLocal(node.clipDuration || 2)
     : alignFramesLocal(node.clipDuration || 5);
 
   return (
@@ -1127,15 +1142,16 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
         {isVideo && !isUpscaleMode && (node.modelPreset || '').startsWith('wan22') && (
           <div className="mx-3.5 mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-400/30 bg-sky-500/10 px-2.5 py-1.5 text-[11px] text-sky-200">
             <span>
-              万相 5B：<strong>{node.resolutionTier || '480P'} · {node.clipDuration || 2}s</strong> · {alignedFrames} 帧（4k+1 · 24fps），无音轨
-              {node.resolutionTier === '768P' ? '；768P 即 1280×704，≥5s 显存吃紧' : ''}
+              万相 {isWan14Node ? '14B' : '5B'}：<strong>{node.resolutionTier || '480P'} · {node.clipDuration || (isWan14Node ? 5 : 2)}s</strong>
+              {' '}· {alignedFrames} 帧（4k+1 · {isWan14Node ? 16 : 24}fps），无音轨
+              {node.resolutionTier === '768P' ? '；768P 即 1280×704，显存吃紧' : ''}
             </span>
             <button
               type="button"
-              onClick={() => updateNode(node.id, { resolutionTier: '480P', clipDuration: 2 })}
+              onClick={() => updateNode(node.id, { resolutionTier: '480P', clipDuration: isWan14Node ? 5 : 2 })}
               className="shrink-0 rounded-lg border border-sky-300/45 bg-sky-400/20 px-2 py-0.5 text-[11px] font-medium text-sky-100 hover:bg-sky-400/30"
             >
-              一键回到 832×480 · 2s
+              一键回到 832×480 · {isWan14Node ? '5s' : '2s'}
             </button>
           </div>
         )}
@@ -1210,7 +1226,16 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
                           const shouldBumpRes = isHqPreset && (!node.resolutionTier || node.resolutionTier === '384P' || node.resolutionTier === '480P');
                           const shouldTrimDur = isHqPreset && (node.clipDuration || 5) >= 15;
                           const isWanPreset = isVideo && m.id.startsWith('wan22');
-                          const wanMode: VideoGenMode = node.videoMode === 'i2v' ? 'i2v' : 't2v';
+                          const isWan14Preset = isVideo && m.id.includes('14b');
+                          const wanMode: VideoGenMode = isWan14Preset
+                            ? node.videoMode === 'flf2v'
+                              ? 'flf2v'
+                              : node.videoMode === 'i2v'
+                                ? 'i2v'
+                                : 't2v'
+                            : node.videoMode === 'i2v'
+                              ? 'i2v'
+                              : 't2v';
                           const nextVideoMode: VideoGenMode | undefined = isVideo
                             ? isWanPreset
                               ? wanMode
@@ -1222,13 +1247,21 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
                             modelPreset: m.id,
                             videoMode: nextVideoMode,
                             // 万相 5B 选中即落到官方轻量档，避免继承 H3 的 768P/5s 直接爆显存
-                            ...(isWanPreset ? { resolutionTier: '480P' as const, clipDuration: 2 } : {}),
+                            ...(isWanPreset ? { resolutionTier: '480P' as const, clipDuration: isWan14Preset ? 5 : 2 } : {}),
                             ...(shouldBumpRes ? { resolutionTier: '768P' as const } : {}),
                             ...(shouldTrimDur ? { clipDuration: 5 } : {}),
                             advanced: {
                               ...(node.advanced!),
                               steps: m.steps,
-                              cfg: m.id.startsWith('moss') ? 3.0 : m.id.startsWith('wan22') ? 5.0 : 1.0,
+                              cfg: m.id.startsWith('moss')
+                                ? 3.0
+                                : m.id.includes('14b')
+                                  ? m.id.endsWith('fast')
+                                    ? 1.0
+                                    : 4.0
+                                  : m.id.startsWith('wan22')
+                                    ? 5.0
+                                    : 1.0,
                               ...(isHqPreset ? { loraName: '' } : {}),
                             },
                           });
@@ -1237,9 +1270,13 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
                           }
                           if (isWanPreset) {
                             pushToast(
-                              `已切到万相 5B 默认档：832×480 · 2s（49帧），无音轨${
-                                node.videoMode && node.videoMode !== wanMode ? `；仅支持文生与首帧图生，已切到${wanMode === 'i2v' ? '图生视频' : '文生视频'}` : ''
-                              }`,
+                              isWan14Preset
+                                ? `已切到万相 14B 默认档：832×480 · 5s（81帧 · 16fps），无音轨；需 40G+ 显存与 14B 双模型权重${
+                                    node.videoMode && node.videoMode !== wanMode ? `；模式已切到${wanMode === 'flf2v' ? '首尾帧接续' : wanMode === 'i2v' ? '图生视频' : '文生视频'}` : ''
+                                  }`
+                                : `已切到万相 5B 默认档：832×480 · 2s（49帧），无音轨${
+                                    node.videoMode && node.videoMode !== wanMode ? `；仅支持文生与首帧图生，已切到${wanMode === 'i2v' ? '图生视频' : '文生视频'}` : ''
+                                  }`,
                               'info'
                             );
                           }
