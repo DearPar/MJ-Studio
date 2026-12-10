@@ -97,7 +97,7 @@ export async function testLlmConnection(llmConfig) {
     try {
       const r = await chatComplete(llmConfig, {
         user: '请回复：连接成功',
-        maxTokens: 40,
+        maxTokens: 256,
         timeoutMs: 20000,
       });
       return {

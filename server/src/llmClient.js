@@ -23,6 +23,7 @@ function trimBase(baseUrl) {
 function buildOpenAiRequest(cfg, { system, user, maxTokens, temperature }) {
   const base = trimBase(cfg.baseUrl);
   const endpoint = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
+  const isLocalEngine = /:11435\/v1/.test(cfg.baseUrl || '');
   const messages = [];
   if (system) messages.push({ role: 'system', content: system });
   messages.push({ role: 'user', content: user });
@@ -37,6 +38,9 @@ function buildOpenAiRequest(cfg, { system, user, maxTokens, temperature }) {
       temperature: Number(temperature ?? cfg.temperature ?? 0.7),
       messages,
       ...(maxTokens ? { max_tokens: maxTokens } : {}),
+      // 内置引擎（llama.cpp）上的思考型模型（Qwen4 等）：默认 effort 较高会把
+      // token 预算全花在 reasoning 上，导致 content 为空。这里显式下调。
+      ...(isLocalEngine ? { reasoning_effort: 'low', chat_template_kwargs: { reasoning_effort: 'low' } } : {}),
     },
     extract: (data) => data?.choices?.[0]?.message?.content,
   };

@@ -1598,4 +1598,23 @@ server.listen(PORT, '127.0.0.1', async () => {
   const status = await comfyBridge.probe();
   console.log(`[LibTV H3 Studio Server] Listening on http://127.0.0.1:${PORT}`);
   console.log(`[ComfyUI Bridge] ${status.connected ? `Connected to ${status.baseUrl}` : `Idle (will connect when ComfyUI starts on 8189/8190/8188)`}`);
+
+  // 内置引擎自启（可用 STUDIO_LLM_AUTOSTART=0 关闭）
+  if (process.env.STUDIO_LLM_AUTOSTART !== '0') {
+    const st = getLocalEngineStatus();
+    if (st.engineInstalled && st.modelPresent) {
+      console.log('[Local Engine] 自动启动内置推理引擎…');
+      startEngine().then((r) => {
+        console.log(r.ok ? `[Local Engine] 就绪 ${r.baseUrl} (${r.model})` : `[Local Engine] 启动失败：${r.error}`);
+      });
+    }
+  }
 });
+
+// 退出时回收引擎子进程，避免残留占用显存
+function shutdownEngine() {
+  try { stopEngine(); } catch { /* ignore */ }
+}
+process.on('SIGINT', () => { shutdownEngine(); process.exit(0); });
+process.on('SIGTERM', () => { shutdownEngine(); process.exit(0); });
+process.on('exit', shutdownEngine);
