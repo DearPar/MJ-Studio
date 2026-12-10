@@ -310,6 +310,14 @@ export const api = {
   getLlmConfig: () => jsonReq<{ config: LlmConfig }>('/api/llm/config'),
   saveLlmConfig: (cfg: Partial<LlmConfig>) =>
     jsonReq<{ config: LlmConfig }>('/api/llm/config', { method: 'POST', body: JSON.stringify(cfg) }),
+  localEngineStatus: () =>
+    jsonReq<{ engineInstalled: boolean; modelPresent: boolean; running: boolean; starting: boolean; port: number; baseUrl: string; model: string; modelDir: string; modelFile: string; error: string }>('/api/local-engine/status'),
+  localEngineStart: (opts?: { contextSize?: number; gpuLayers?: number }) =>
+    jsonReq<{ ok: boolean; error?: string; port?: number; baseUrl?: string; model?: string; status: unknown }>('/api/local-engine/start', {
+      method: 'POST',
+      body: JSON.stringify(opts || {}),
+    }),
+  localEngineStop: () => jsonReq<{ ok: boolean; status: unknown }>('/api/local-engine/stop', { method: 'POST', body: '{}' }),
   localLlmModels: () =>
     jsonReq<{ providers: Array<{ id: string; label: string; baseUrl: string; models: string[] }> }>('/api/llm/local-models'),
   testLlmConnection: (cfg?: Partial<LlmConfig>) =>

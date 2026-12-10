@@ -42,6 +42,7 @@ import {
   callConfiguredLLM,
   testLlmConnection,
 } from './scriptEngine.js';
+import { getStatus as getLocalEngineStatus, startEngine, stopEngine } from './localEngine.js';
 import { synthesizeVoiceover, synthesizeBatchVoiceover, TTS_VOICES } from './ttsService.js';
 
 const execFileAsync = promisify(execFile);
@@ -1481,6 +1482,21 @@ app.get('/api/llm/local-models', async (_req, res) => {
     (d) => (d.data || []).map((m) => m.id)
   );
   res.json({ providers });
+});
+
+// ---- 内置推理引擎（llama.cpp）：状态 / 启动 / 停止 ----
+app.get('/api/local-engine/status', (_req, res) => {
+  res.json(getLocalEngineStatus());
+});
+
+app.post('/api/local-engine/start', async (req, res) => {
+  const result = await startEngine(req.body || {});
+  res.json({ ...result, status: getLocalEngineStatus() });
+});
+
+app.post('/api/local-engine/stop', (_req, res) => {
+  stopEngine();
+  res.json({ ok: true, status: getLocalEngineStatus() });
 });
 
 app.post('/api/llm/test', async (req, res) => {

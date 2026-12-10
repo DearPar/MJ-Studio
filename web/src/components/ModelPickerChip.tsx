@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Check, Settings2, HardDrive } from 'lucide-react';
+import { ChevronDown, Check, Settings2, HardDrive, Cpu } from 'lucide-react';
 import { api } from '../services/api';
 import { useStudioStore } from '../store/studioStore';
 import { LLM_MODEL_CATALOG, BADGE_LABEL } from '../data/llmModels';
@@ -17,6 +17,7 @@ export const ModelPickerChip: React.FC<{ className?: string }> = ({ className })
   const [open, setOpen] = useState(false);
   const [locals, setLocals] = useState<Array<{ id: string; label: string; baseUrl: string; models: string[] }>>([]);
   const [probing, setProbing] = useState(false);
+  const [builtin, setBuiltin] = useState<{ running: boolean; starting: boolean; port: number; baseUrl: string; model: string } | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
 
   const ready = Boolean(llmConfig?.enabled && llmConfig?.baseUrl && llmConfig?.model);
@@ -42,6 +43,10 @@ export const ModelPickerChip: React.FC<{ className?: string }> = ({ className })
       .then((r) => setLocals(r.providers || []))
       .catch(() => setLocals([]))
       .finally(() => setProbing(false));
+    api
+      .localEngineStatus()
+      .then((r) => setBuiltin(r.engineInstalled && r.modelPresent ? { running: r.running, starting: r.starting, port: r.port, baseUrl: r.baseUrl, model: r.model } : null))
+      .catch(() => setBuiltin(null));
     const onDown = (e: MouseEvent) => {
       if (!wrapRef.current?.contains(e.target as HTMLElement)) setOpen(false);
     };
@@ -155,6 +160,49 @@ export const ModelPickerChip: React.FC<{ className?: string }> = ({ className })
               </button>
             );
           })}
+          {builtin && (
+            <div className="mt-1 border-t border-white/[0.06] pt-1">
+              <div className="flex items-center gap-1 px-2 pb-1 text-[10.5px] text-zinc-500">
+                <Cpu className="h-3 w-3" /> 内置引擎（llama.cpp）
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  const isCur = ready && llmConfig?.baseUrl?.includes(`:${builtin.port}/`);
+                  if (!builtin.running) {
+                    pushToast('内置引擎未启动，正在启动…', 'info');
+                    const r = await api.localEngineStart();
+                    if (!r.ok) {
+                      pushToast(r.error || '启动失败', 'error');
+                      return;
+                    }
+                  }
+                  await saveLlmConfig({
+                    enabled: true,
+                    protocol: 'openai',
+                    providerName: '内置引擎 (llama.cpp)',
+                    baseUrl: builtin.baseUrl,
+                    model: builtin.model,
+                  });
+                  setOpen(false);
+                  pushToast(isCur ? '已设为当前大模型' : `已切换到内置引擎 · ${builtin.model}`, 'success');
+                }}
+                className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors ${ready && llmConfig?.baseUrl === builtin.baseUrl ? 'bg-sky-500/15' : 'hover:bg-white/[0.07]'}`}
+              >
+                <span className="h-2 w-2 shrink-0 rounded-full bg-sky-400" />
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-1.5">
+                    <span className="truncate text-[12px] text-zinc-100">{builtin.model}</span>
+                    <span className={`shrink-0 rounded px-1 py-0.5 text-[9px] ${builtin.running ? 'bg-emerald-500/15 text-emerald-300' : 'bg-white/[0.08] text-zinc-400'}`}>
+                      {builtin.running ? '运行中' : '点击启动'}
+                    </span>
+                  </span>
+                  <span className="mt-0.5 block truncate text-[10.5px] text-zinc-500">本机 GPU · 端口 {builtin.port}</span>
+                </span>
+                {ready && llmConfig?.baseUrl === builtin.baseUrl && <Check className="h-3 w-3 shrink-0 text-sky-300" />}
+              </button>
+            </div>
+          )}
           {(probing || locals.length > 0) && (
             <>
               <div className="mt-1 flex items-center gap-1 border-t border-white/[0.06] px-2 pt-1.5 text-[10.5px] text-zinc-500">

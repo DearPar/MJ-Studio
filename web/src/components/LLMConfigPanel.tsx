@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, AlertCircle, Sparkles, HardDrive, RefreshCw } from 'lucide-react';
+import { CheckCircle2, AlertCircle, Sparkles, HardDrive, RefreshCw, Play, Square, Cpu } from 'lucide-react';
 import { useStudioStore } from '../store/studioStore';
 import { api } from '../services/api';
 
@@ -30,6 +30,58 @@ export function LLMConfigPanel() {
   const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
   const [locals, setLocals] = useState<Array<{ id: string; label: string; baseUrl: string; models: string[] }>>([]);
   const [probing, setProbing] = useState(false);
+  const [engine, setEngine] = useState<{
+    engineInstalled: boolean; modelPresent: boolean; running: boolean; starting: boolean;
+    port: number; baseUrl: string; model: string; modelDir: string; modelFile: string; error: string;
+  } | null>(null);
+  const [engineBusy, setEngineBusy] = useState(false);
+
+  const refreshEngine = async () => {
+    try {
+      setEngine(await api.localEngineStatus());
+    } catch {
+      setEngine(null);
+    }
+  };
+
+  useEffect(() => {
+    refreshEngine();
+    const t = setInterval(refreshEngine, 5000);
+    return () => clearInterval(t);
+  }, []);
+
+  const startEngine = async () => {
+    setEngineBusy(true);
+    try {
+      const r = await api.localEngineStart();
+      if (r.ok) {
+        await saveLlmConfig({
+          enabled: true,
+          protocol: 'openai',
+          providerName: '内置引擎 (llama.cpp)',
+          baseUrl: r.baseUrl || 'http://127.0.0.1:11435/v1',
+          model: r.model || 'qwen4-35b-a3b',
+        });
+        pushToast('内置引擎已启动，并设为当前大模型', 'success');
+      } else {
+        pushToast(r.error || '内置引擎启动失败', 'error');
+      }
+      await refreshEngine();
+    } finally {
+      setEngineBusy(false);
+    }
+  };
+
+  const stopEngine = async () => {
+    setEngineBusy(true);
+    try {
+      await api.localEngineStop();
+      pushToast('内置引擎已停止', 'info');
+      await refreshEngine();
+    } finally {
+      setEngineBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (!llmConfig) return;
@@ -134,6 +186,37 @@ export function LLMConfigPanel() {
             </button>
           ))}
         </div>
+
+        {/* 内置推理引擎（llama.cpp，无需安装 Ollama） */}
+        {engine && (
+          <div className="rounded-xl border border-white/[0.08] bg-white/[0.03] p-2.5 space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-1.5 text-[11.5px] text-zinc-200">
+                <Cpu className="h-3.5 w-3.5 text-sky-400" /> 内置引擎（llama.cpp）
+                <span className={`rounded px-1 py-0.5 text-[9px] ${engine.running ? 'bg-emerald-500/15 text-emerald-300' : 'bg-white/[0.08] text-zinc-400'}`}>
+                  {engine.running ? '运行中' : engine.starting ? '启动中' : '已停止'}
+                </span>
+              </span>
+              <div className="flex items-center gap-1.5">
+                {engine.running ? (
+                  <button type="button" onClick={stopEngine} disabled={engineBusy}
+                    className="flex items-center gap-1 rounded-lg border border-rose-400/30 bg-rose-500/10 px-2 py-1 text-[10.5px] text-rose-200 hover:bg-rose-500/20 disabled:opacity-60">
+                    <Square className="h-3 w-3" /> 停止
+                  </button>
+                ) : (
+                  <button type="button" onClick={startEngine} disabled={engineBusy || !engine.engineInstalled || !engine.modelPresent}
+                    className="flex items-center gap-1 rounded-lg border border-sky-400/35 bg-sky-500/15 px-2 py-1 text-[10.5px] text-sky-200 hover:bg-sky-500/25 disabled:opacity-50">
+                    <Play className="h-3 w-3" /> {engineBusy ? '启动中…' : '启动并使用'}
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="text-[10.5px] leading-relaxed text-zinc-500">
+              引擎：{engine.engineInstalled ? '已安装' : '未安装'} · 模型：{engine.modelPresent ? engine.modelFile : '未就绪'} · 端口 {engine.port}
+              {engine.error ? ` · ${engine.error.slice(0, 120)}` : ''}
+            </div>
+          </div>
+        )}
 
         {/* 本机模型检测（Ollama / LM Studio） */}
         <div className="flex flex-wrap items-center gap-1.5">
