@@ -4,6 +4,7 @@ import { useStudioStore } from '../store/studioStore';
 import { api } from '../services/api';
 import { useHardware } from '../hooks/useHardware';
 import { RecommendPanel } from './RecommendPanel';
+import { LLMConfigPanel } from './LLMConfigPanel';
 
 export const HardwareWorkflowModal: React.FC = () => {
   const open = useStudioStore((s) => s.hardwareModalOpen);
@@ -12,7 +13,12 @@ export const HardwareWorkflowModal: React.FC = () => {
   const comfy = useStudioStore((s) => s.comfy);
   const refreshComfy = useStudioStore((s) => s.refreshComfy);
   const pushToast = useStudioStore((s) => s.pushToast);
-  const [tab, setTab] = useState<'engine' | 'check'>('engine');
+  const storeTab = useStudioStore((s) => s.hardwareModalTab);
+  const [tab, setTab] = useState<'engine' | 'check' | 'llm'>(storeTab);
+  // 打开时按调用方预选的标签定位（如提示词工坊直达「大语言模型」）
+  useEffect(() => {
+    if (open) setTab(useStudioStore.getState().hardwareModalTab);
+  }, [open]);
 
   const [workflows, setWorkflows] = useState<Array<{ filename: string; nodeCount: number; linkCount: number; groups: string[] }>>([]);
   const [validation, setValidation] = useState<Record<string, { missingNodes: string[] }>>({});
@@ -194,7 +200,7 @@ export const HardwareWorkflowModal: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-1 border-b border-white/[0.07] px-5">
-          {([['engine', '引擎与工作流'], ['check', '本机检验与推荐']] as const).map(([key, label]) => (
+          {([['engine', '引擎与工作流'], ['llm', '大语言模型'], ['check', '本机检验与推荐']] as const).map(([key, label]) => (
             <button
               key={key}
               type="button"
@@ -219,6 +225,8 @@ export const HardwareWorkflowModal: React.FC = () => {
         <div className="flex-1 space-y-5 overflow-y-auto p-5 text-[12.5px]">
           {tab === 'check' ? (
             <RecommendPanel />
+          ) : tab === 'llm' ? (
+            <LLMConfigPanel />
           ) : (
           <>
           {logsOpen && (

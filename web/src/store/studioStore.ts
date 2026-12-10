@@ -155,7 +155,8 @@ interface StudioState {
   setAgentOpen: (open: boolean) => void;
   openAssetModal: (mode: 'history' | 'characters', targetNodeId?: string | null) => void;
   closeAssetModal: () => void;
-  setHardwareModalOpen: (open: boolean) => void;
+  setHardwareModalOpen: (open: boolean, tab?: 'engine' | 'check' | 'llm') => void;
+  hardwareModalTab: 'engine' | 'check' | 'llm';
   clearCanvas: () => void;
   saveToServer: () => Promise<void>;
 }
@@ -501,6 +502,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   panX: 0,
   panY: 0,
   zoom: 1,
+  hardwareModalTab: 'engine' as 'engine' | 'check' | 'llm',
   toolMode: 'select',
   snapToGrid: true,
   showGrid: true,
@@ -1729,7 +1731,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   openAssetModal: (assetModalMode, assetModalCallbackNodeId = null) =>
     set({ assetModalOpen: true, assetModalMode, assetModalCallbackNodeId }),
   closeAssetModal: () => set({ assetModalOpen: false, assetModalCallbackNodeId: null }),
-  setHardwareModalOpen: (hardwareModalOpen) => set({ hardwareModalOpen }),
+  setHardwareModalOpen: (hardwareModalOpen, tab) =>
+    set({ hardwareModalOpen, ...(tab ? { hardwareModalTab: tab } : {}) }),
   clearCanvas: () => {
     get().pushHistory();
     set({ nodes: [], edges: [], groups: [], selectedNodeIds: [], selectedEdgeId: null, expandedPanelNodeId: null });

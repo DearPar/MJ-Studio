@@ -59,6 +59,8 @@ export interface SkillNodeState {
 
 export interface LlmConfig {
   enabled: boolean;
+  /** 接口协议：OpenAI 兼容 / Anthropic */
+  protocol?: 'openai' | 'anthropic';
   providerName: string;
   baseUrl: string;
   apiKey: string;

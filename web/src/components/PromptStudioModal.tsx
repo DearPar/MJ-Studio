@@ -41,6 +41,7 @@ export const PromptStudioModal: React.FC<Props> = ({ node, onClose, onApply }) =
   const promptSkills = useStudioStore((s) => s.promptSkills);
   const refreshPromptSkills = useStudioStore((s) => s.refreshPromptSkills);
   const llmConfig = useStudioStore((s) => s.llmConfig);
+  const setHardwareModalOpen = useStudioStore((s) => s.setHardwareModalOpen);
   const pushToast = useStudioStore((s) => s.pushToast);
 
   const defaultSkill = useMemo(() => {
@@ -263,7 +264,17 @@ export const PromptStudioModal: React.FC<Props> = ({ node, onClose, onApply }) =
               </span>
               <span className="ml-auto flex items-center gap-1.5">
                 <span className={`h-1.5 w-1.5 rounded-full ${llmReady ? 'bg-emerald-400' : 'bg-amber-400'}`} />
-                {llmReady ? `${llmConfig?.providerName || 'LLM'} · ${llmConfig?.model}` : '未配置大模型（设置 → 创作 Agent）'}
+                {llmReady ? (
+                  `${llmConfig?.providerName || 'LLM'} · ${llmConfig?.model}`
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setHardwareModalOpen(true, 'llm')}
+                    className="rounded-md border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-amber-200 hover:bg-amber-500/25"
+                  >
+                    未配置大模型 · 点此去配置
+                  </button>
+                )}
               </span>
             </div>
 

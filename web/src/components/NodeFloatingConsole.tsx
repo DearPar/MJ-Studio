@@ -1474,7 +1474,7 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
                     {modelPickerOpen && (
                       <div className="mt-1 max-h-[252px] overflow-y-auto rounded-xl border border-white/[0.08] bg-black/55 p-1">
                         <div className="px-2 py-1 text-[10px] text-zinc-500">
-                          本机可用主权重 {modelOptions.length} 个 · 同系列排在前面
+                          本机 ComfyUI 权重 {modelOptions.length} 个 · 不含云端 · 同系列优先
                         </div>
                         <button
                           type="button"
