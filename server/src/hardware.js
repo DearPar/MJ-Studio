@@ -89,6 +89,14 @@ export async function getHardwareTelemetry() {
     // Fallback if nvidia-smi unavailable
   }
 
+  // 统一内存 GPU（如 RTX Spark）nvidia-smi 的 memory.total 只是专用帧缓存，
+  // 实际可用更大（CUDA 侧可见 100G+）。可用 STUDIO_VRAM_GB 覆盖，供推荐/估算使用。
+  const vramOverrideGB = Number(process.env.STUDIO_VRAM_GB || 0);
+  if (vramOverrideGB > 0) {
+    gpu.vramRawTotalMB = gpu.vramTotalMB;
+    gpu.vramTotalMB = Math.round(vramOverrideGB * 1024);
+  }
+
   const cpus = os.cpus();
   const totalRamGB = Number((os.totalmem() / 1024 ** 3).toFixed(1));
   const freeRamGB = Number((os.freemem() / 1024 ** 3).toFixed(1));
