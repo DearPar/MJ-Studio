@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowUp, FileText, Image as ImageIcon, Film, AudioLines, Loader2 } from 'lucide-react';
+import { ArrowUp, FileText, Image as ImageIcon, Film, AudioLines, Loader2, SlidersHorizontal } from 'lucide-react';
 import { useStudioStore } from '../store/studioStore';
 import { api } from '../services/api';
 import type { ScriptShot } from '../types/canvas';
@@ -14,6 +14,9 @@ export const EmptyCanvasGuide: React.FC<Props> = ({ onQuickCreate }) => {
   const spawnStoryboardPipeline = useStudioStore((s) => s.spawnStoryboardPipeline);
   const addNode = useStudioStore((s) => s.addNode);
   const pushToast = useStudioStore((s) => s.pushToast);
+  const llmConfig = useStudioStore((s) => s.llmConfig);
+  const setHardwareModalOpen = useStudioStore((s) => s.setHardwareModalOpen);
+  const llmReady = Boolean(llmConfig?.enabled && llmConfig?.baseUrl && llmConfig?.model);
 
   const cards = [
     {
@@ -130,6 +133,32 @@ export const EmptyCanvasGuide: React.FC<Props> = ({ onQuickCreate }) => {
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4 stroke-[2.2]" />}
           </button>
         </form>
+
+        {/* 大模型状态与配置入口：这排输入走创作 Agent，需要先配好 LLM */}
+        <div className="mt-2.5 flex items-center justify-center">
+          <button
+            type="button"
+            onClick={() => setHardwareModalOpen(true, 'llm')}
+            title="打开「设置 → 大语言模型」配置"
+            className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] transition-colors ${
+              llmReady
+                ? 'border-white/[0.08] bg-white/[0.03] text-zinc-400 hover:border-white/[0.18] hover:text-zinc-200'
+                : 'border-amber-400/35 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20'
+            }`}
+          >
+            <SlidersHorizontal className="h-3 w-3 shrink-0" />
+            {llmReady ? (
+              <>
+                <span>
+                  大模型：{llmConfig?.providerName || 'LLM'} · {llmConfig?.model}
+                </span>
+                <span className="text-zinc-500">点击调整</span>
+              </>
+            ) : (
+              <span>未配置大模型 · 点此去配置</span>
+            )}
+          </button>
+        </div>
       </div>
     </div>
   );
