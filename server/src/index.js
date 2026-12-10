@@ -259,8 +259,8 @@ app.get('/api/recommend', async (_req, res) => {
     } else if (vramGB >= 12) {
       models.push({ family: 'Wan2.2', variant: 'ti2v_5B_fp16', sizeGB: 9.32, for: '文生/图生视频 一体', fit: '需 offload · 画布已内置' });
     }
-    // 万相 14B：high+low 双 fp8 模型（约 28.5GB）+ 2×lightx2v LoRA，显存门槛 40G+；
-    // 画布暂未内置 14B 工作流，只能在原生 ComfyUI 里跑 workflows/wan/ 官方图
+    // 万相 14B：high+low 双 fp8 模型（约 28.5GB）+ 2×lightx2v LoRA，显存门槛 40G+
+    // 已内置画布：wan22-14b-fast（4步）/ wan22-14b-quality（20步），支持文生 / 图生 / 首尾帧
     const wan14CanRun = vramGB >= 40;
     models.push({
       family: 'Wan2.2',
@@ -268,20 +268,19 @@ app.get('/api/recommend', async (_req, res) => {
       sizeGB: 28.5,
       for: '高质量 14B 出片 / 首尾帧接续',
       fit: wan14CanRun
-        ? '显存充足 · 画布暂未内置（需在 ComfyUI 跑官方图）'
+        ? '显存充足 · 画布已内置（4步快速 / 20步原版）'
         : `显存不足，不推荐（需 40G+，当前 ${Math.round(vramGB)}G）`,
       notRecommended: !wan14CanRun,
     });
     workflows.push({
       id: 'W2',
-      name: '万相 14B 首尾帧',
-      need: 'wan2.2_i2v_14B_fp8 + lightx2v LoRA ×2',
-      level: wan14CanRun ? 'manual' : 'skip',
-      ready: false,
+      name: '万相 14B 文生/图生/首尾帧',
+      need: 'wan2.2_{t2v,i2v}_{high,low}_noise_14B + lightx2v LoRA ×2',
+      level: wan14CanRun ? 'ok' : 'skip',
     });
     notes.push(
       wan14CanRun
-        ? '万相 14B 显存足够，但画布暂未内置该工作流：可从 workflows/wan/video_wan2_2_14B_flf2v.json 导入原生 ComfyUI 手动出片。'
+        ? '万相 14B 已内置画布（预设：万相 Wan2.2 · 14B 4步快速 / 20步原版），文生、图生、首尾帧接续均可用。'
         : `万相 14B 需 40G+ 显存，本机 ${Math.round(vramGB)}G 已标注不推荐；画布请用 5B 档，或接云端 ComfyUI。`
     );
 
