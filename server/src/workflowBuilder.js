@@ -604,7 +604,8 @@ export function buildWan2214BVideoPrompt(params, availableModels = {}) {
     resolution = '480P',
     duration = 5,
     seed = Math.floor(Math.random() * 1e9),
-    quality = 'fast', // 'fast' = 4步 lightx2v ；'quality' = 20步原版
+    quality, // 'fast' = 4步 lightx2v ；'quality' = 20步原版；不传则按预设 ID 推断
+    steps,
     cfg,
     shift,
     firstFrameComfyName = null,
@@ -612,7 +613,9 @@ export function buildWan2214BVideoPrompt(params, availableModels = {}) {
     filenamePrefix = 'LibTV-Wan14/wan14_shot',
   } = params;
 
-  const isFast = String(quality) !== 'quality';
+  // 档位判定：显式 quality 参数优先，否则按预设 ID（wan22-14b-quality / -fast）
+  const presetId = String(params.modelPreset || '');
+  const isFast = quality ? String(quality) !== 'quality' : !/quality/.test(presetId);
   const useFirstFrame = ['i2v', 'flf2v'].includes(mode) && Boolean(firstFrameComfyName);
   const useLastFrame = mode === 'flf2v' && Boolean(lastFrameComfyName);
   // 首尾帧/图生走 i2v 双模型，纯文生走 t2v 双模型
@@ -643,7 +646,8 @@ export function buildWan2214BVideoPrompt(params, availableModels = {}) {
 
   const [width, height] = resolveWan14Dimensions(aspect, resolution);
   const length = alignWan14Frames(duration, 16);
-  const totalSteps = isFast ? 4 : 20;
+  // 4步 lightx2v LoRA 只支持 4 步；20步原版可用 advanced.steps 覆盖
+  const totalSteps = isFast ? 4 : Math.max(8, Math.min(40, Number(steps) || 20));
   const midStep = totalSteps / 2;
   const resolvedCfg = Number(cfg) || (isFast ? 1.0 : 4.0);
   const resolvedShift = Number(shift) || (isFast ? 5.0 : 8.0);
