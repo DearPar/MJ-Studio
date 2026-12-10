@@ -21,6 +21,10 @@ export const ModelPickerChip: React.FC<{ className?: string }> = ({ className })
     (m) => m.model === llmConfig?.model && m.baseUrl === llmConfig?.baseUrl
   );
   const label = ready ? active?.name || llmConfig!.model : '未配置大模型';
+  // 只展示「当前已配置的远程服务商」下的模型；其他服务商的模型一律不出现
+  const providerModels = llmConfig?.baseUrl
+    ? LLM_MODEL_CATALOG.filter((m) => m.baseUrl === llmConfig.baseUrl)
+    : [];
 
   useEffect(() => {
     if (!open) return;
@@ -80,9 +84,14 @@ export const ModelPickerChip: React.FC<{ className?: string }> = ({ className })
       {open && (
         <div className="absolute bottom-[calc(100%+6px)] right-0 z-[70] w-[286px] rounded-[14px] libtv-glass p-1.5">
           <div className="px-2 py-1 text-[10.5px] text-zinc-500">
-            大语言模型 · 创作Agent / 提示词润色
+            {ready ? `${llmConfig?.providerName || '远程 API'} · 可选模型` : '大语言模型 · 尚未配置'}
           </div>
-          {LLM_MODEL_CATALOG.map((m) => {
+          {!ready && (
+            <div className="px-2 pb-1.5 text-[11px] leading-relaxed text-zinc-500">
+              先生成一次远程 API 配置（BaseURL / Key / 模型名），配置好后这里只显示该服务商可用的模型。
+            </div>
+          )}
+          {providerModels.map((m) => {
             const isActive =
               ready && m.model === llmConfig?.model && m.baseUrl === llmConfig?.baseUrl;
             return (
@@ -120,6 +129,23 @@ export const ModelPickerChip: React.FC<{ className?: string }> = ({ className })
               </button>
             );
           })}
+          {ready && !active && (
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              className="flex w-full items-start gap-2 rounded-lg bg-sky-500/15 px-2 py-1.5 text-left"
+            >
+              <span className="mt-1 h-2 w-2 shrink-0 rounded-full" style={{ background: '#4f8ef7' }} />
+              <span className="min-w-0 flex-1">
+                <span className="flex items-center gap-1.5">
+                  <span className="truncate text-[12px] text-zinc-100">{llmConfig?.model}</span>
+                  <span className="shrink-0 rounded bg-white/[0.08] px-1 py-0.5 text-[9px] text-zinc-400">自定义</span>
+                  <Check className="ml-auto h-3 w-3 text-sky-300" />
+                </span>
+                <span className="mt-0.5 block truncate text-[10.5px] text-zinc-500">{llmConfig?.baseUrl}</span>
+              </span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -128,7 +154,7 @@ export const ModelPickerChip: React.FC<{ className?: string }> = ({ className })
             }}
             className="mt-1 flex w-full items-center gap-1.5 rounded-lg border-t border-white/[0.06] px-2 py-2 text-left text-[11.5px] text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-200"
           >
-            <Settings2 className="h-3.5 w-3.5" /> 自定义配置（BaseURL / Key / 模型名）
+            <Settings2 className="h-3.5 w-3.5" /> 配置远程 API（BaseURL / Key / 模型名）
           </button>
         </div>
       )}

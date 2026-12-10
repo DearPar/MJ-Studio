@@ -1,5 +1,6 @@
 /**
- * LLM 模型目录（对齐 LibTV 的模型注册表格式）。
+ * LLM 模型目录（仅收录远程 API 模型；本地部署模型不在此列）。
+ * 选择器只会展示「与当前已配置服务商一致」的条目，未配置的不会出现。
  * 每个条目选择后直接写入 llmConfig（baseUrl / model / protocol / providerName），
  * API Key 沿用已保存的配置（服务端为字段合并）。
  */
@@ -91,16 +92,7 @@ export const LLM_MODEL_CATALOG: LlmModelEntry[] = [
     model: 'gpt-4o',
     dot: '#10b981',
   },
-  {
-    id: 'ollama-qwen',
-    name: '本地 Ollama · Qwen3',
-    description: '完全本地推理，数据不出机器',
-    providerName: '本地 Ollama',
-    protocol: 'openai',
-    baseUrl: 'http://127.0.0.1:11434/v1',
-    model: 'qwen3',
-    dot: '#71717a',
-  },
+
 ];
 
 export const BADGE_LABEL: Record<string, string> = {
