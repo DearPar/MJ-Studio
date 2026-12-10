@@ -670,7 +670,11 @@ export function buildWan2214BVideoPrompt(params, availableModels = {}) {
   graph['10'] = { class_type: 'CLIPTextEncode', inputs: { text: negativePrompt || WAN_DEFAULT_NEGATIVE, clip: ['3', 0] } };
 
   // 起始潜空间：t2v 空潜 / i2v 首帧 / flf2v 首尾帧
-  if (mode === 'flf2v' && useFirstFrame && useLastFrame) {
+  // WanFirstLastFrameToVideo 输出是 [positive, negative, latent] 三槽，
+  // 官方图里采样器的条件与潜空间都从它取（不是从 CLIPTextEncode 取）。
+  const useFlf = mode === 'flf2v' && useFirstFrame && useLastFrame;
+  const useImageCond = useFlf || useFirstFrame;
+  if (useFlf) {
     graph['11'] = {
       class_type: 'WanFirstLastFrameToVideo',
       inputs: {
@@ -688,9 +692,12 @@ export function buildWan2214BVideoPrompt(params, availableModels = {}) {
     graph['17'] = { class_type: 'LoadImage', inputs: { image: firstFrameComfyName } };
     graph['18'] = { class_type: 'LoadImage', inputs: { image: lastFrameComfyName } };
   } else if (useFirstFrame) {
+    // 14B 图生用 WanImageToVideo（5B 才是 Wan22ImageToVideoLatent），同样输出 [pos, neg, latent]
     graph['11'] = {
-      class_type: 'Wan22ImageToVideoLatent',
+      class_type: 'WanImageToVideo',
       inputs: {
+        positive: ['9', 0],
+        negative: ['10', 0],
         vae: ['4', 0],
         width,
         height,
@@ -714,9 +721,9 @@ export function buildWan2214BVideoPrompt(params, availableModels = {}) {
       cfg: resolvedCfg,
       sampler_name: 'euler',
       scheduler: 'simple',
-      positive: ['9', 0],
-      negative: ['10', 0],
-      latent_image: ['11', 0],
+      positive: useImageCond ? ['11', 0] : ['9', 0],
+      negative: useImageCond ? ['11', 1] : ['10', 0],
+      latent_image: useImageCond ? ['11', 2] : ['11', 0],
       start_at_step: 0,
       end_at_step: midStep,
       return_with_leftover_noise: 'enable',
@@ -732,8 +739,8 @@ export function buildWan2214BVideoPrompt(params, availableModels = {}) {
       cfg: resolvedCfg,
       sampler_name: 'euler',
       scheduler: 'simple',
-      positive: ['9', 0],
-      negative: ['10', 0],
+      positive: useImageCond ? ['11', 0] : ['9', 0],
+      negative: useImageCond ? ['11', 1] : ['10', 0],
       latent_image: ['12', 0],
       start_at_step: midStep,
       end_at_step: totalSteps,
