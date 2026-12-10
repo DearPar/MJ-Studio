@@ -543,7 +543,7 @@ export const LeftSidebar: React.FC<Props> = ({ onTriggerUpload }) => {
           {/* Brand icon mark + 产品名 */}
           <div className="flex shrink-0 items-center gap-1.5" title="AI短片/漫剧工作台">
             <img
-              src="/app-icon-512.png?v=4"
+              src="/logo-c.svg?v=5"
               alt="AI短片/漫剧工作台"
               className="h-7 w-7 shrink-0 rounded-lg object-cover shadow"
             />
