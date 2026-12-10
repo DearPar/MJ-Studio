@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="a-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6366f1"/><stop offset="0.55" stop-color="#3b82f6"/><stop offset="1" stop-color="#0ea5e9"/>
+    </linearGradient>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="116" fill="url(#a-bg)"/>
+  <!-- 胶片框 -->
+  <rect x="118" y="150" width="276" height="212" rx="26" fill="none" stroke="#ffffff" stroke-width="17"/>
+  <!-- 齿孔 -->
+  <g fill="#ffffff">
+    <rect x="132" y="172" width="24" height="24" rx="7"/><rect x="132" y="212" width="24" height="24" rx="7"/>
+    <rect x="132" y="252" width="24" height="24" rx="7"/><rect x="132" y="292" width="24" height="24" rx="7"/>
+    <rect x="356" y="172" width="24" height="24" rx="7"/><rect x="356" y="212" width="24" height="24" rx="7"/>
+    <rect x="356" y="252" width="24" height="24" rx="7"/><rect x="356" y="292" width="24" height="24" rx="7"/>
+  </g>
+  <!-- 播放键 -->
+  <path d="M232 208 L312 256 L232 304 Z" fill="#ffffff"/>
+  <!-- AI 星芒 -->
+  <path d="M398 112 l13 35 35 13 -35 13 -13 35 -13 -35 -35 -13 35 -13 z" fill="#ffffff" opacity="0.92"/>
+  <circle cx="430" cy="196" r="8" fill="#ffffff" opacity="0.75"/>
+</svg>

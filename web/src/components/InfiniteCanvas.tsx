@@ -741,8 +741,9 @@ export const InfiniteCanvas: React.FC = () => {
   // Dot grid styling synced to pan & zoom
   const gridStep = Math.max(12, 24 * zoom);
   const dotBgStyle: React.CSSProperties = {
-    backgroundColor: '#141414',
-    backgroundImage: 'radial-gradient(circle, rgba(255, 255, 255, 0.11) 1px, transparent 1px)',
+    // 走 CSS 变量，浅/深色主题各有一套（见 index.css 与 theme-light.css）
+    backgroundColor: 'var(--canvas-bg, #141414)',
+    backgroundImage: 'radial-gradient(circle, var(--canvas-dot, rgba(255, 255, 255, 0.11)) 1px, transparent 1px)',
     backgroundSize: `${gridStep}px ${gridStep}px`,
     backgroundPosition: `${panX % gridStep}px ${panY % gridStep}px`,
   };

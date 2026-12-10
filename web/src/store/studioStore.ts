@@ -57,6 +57,8 @@ interface StudioState {
   toolMode: ToolMode;
   snapToGrid: boolean;
   showGrid: boolean;
+  theme: 'dark' | 'light';
+  toggleTheme: () => void;
 
   // Sidebar, Editor Dock, Overlays & modals
   activeSidebarTab: SidebarTab;
@@ -502,6 +504,14 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   toolMode: 'select',
   snapToGrid: true,
   showGrid: true,
+  theme: (typeof localStorage !== 'undefined' && localStorage.getItem('qiyu-theme') === 'light' ? 'light' : 'dark') as 'dark' | 'light',
+  toggleTheme: () =>
+    set((s) => {
+      const next = s.theme === 'dark' ? 'light' : 'dark';
+      if (typeof document !== 'undefined') document.documentElement.dataset.theme = next;
+      try { localStorage.setItem('qiyu-theme', next); } catch { /* 忽略 */ }
+      return { theme: next };
+    }),
 
   activeSidebarTab: null,
   sidebarExpanded: false,

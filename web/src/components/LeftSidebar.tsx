@@ -18,6 +18,8 @@ import {
   Sparkles,
   Wand2,
   Cpu,
+  Sun,
+  Moon,
   Upload,
   Star,
   Trash2,
@@ -124,6 +126,8 @@ export const LeftSidebar: React.FC<Props> = ({ onTriggerUpload }) => {
   const deleteNodeById = useStudioStore((s) => s.deleteNodeById);
   const setExpandedPanelNode = useStudioStore((s) => s.setExpandedPanelNode);
   const setHardwareModalOpen = useStudioStore((s) => s.setHardwareModalOpen);
+  const theme = useStudioStore((s) => s.theme);
+  const toggleTheme = useStudioStore((s) => s.toggleTheme);
   const openAssetModal = useStudioStore((s) => s.openAssetModal);
   const instantiateSkill = useStudioStore((s) => s.instantiateSkill);
   const refreshSkills = useStudioStore((s) => s.refreshSkills);
@@ -536,15 +540,15 @@ export const LeftSidebar: React.FC<Props> = ({ onTriggerUpload }) => {
         className="fixed left-0 right-0 top-0 z-[48] flex h-12 items-center justify-between border-b border-white/[0.06] bg-[#141416]/90 px-3 backdrop-blur-xl"
       >
         <div className="flex min-w-0 items-center gap-2">
-          {/* Brand icon mark + MJ label */}
-          <div className="flex shrink-0 items-center gap-1.5" title="MJ">
+          {/* Brand icon mark + 产品名 */}
+          <div className="flex shrink-0 items-center gap-1.5" title="AI短片/漫剧工作台">
             <img
               src="/app-icon-512.png?v=4"
-              alt="MJ"
+              alt="AI短片/漫剧工作台"
               className="h-7 w-7 shrink-0 rounded-lg object-cover shadow"
             />
             <span className="hidden text-[12.5px] font-semibold tracking-tight text-zinc-100 xl:inline">
-              MJ
+              AI短片/漫剧工作台
             </span>
           </div>
           {editingTitle ? (
@@ -780,6 +784,14 @@ export const LeftSidebar: React.FC<Props> = ({ onTriggerUpload }) => {
 
         {/* Bottom utility icons */}
         <div className="flex flex-col items-center gap-1.5">
+          <button
+            type="button"
+            onClick={toggleTheme}
+            title={theme === 'dark' ? '切换到浅色模式' : '切换到深色模式'}
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-500 hover:bg-white/[0.07] hover:text-zinc-200"
+          >
+            {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+          </button>
           <button
             type="button"
             data-hotkeys-trigger="true"

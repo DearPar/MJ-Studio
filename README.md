@@ -1,6 +1,6 @@
 <div align="center">
 
-# MJ Studio
+# AI短片/漫剧工作台
 
 **本地 ComfyUI + MiniMax H3 无限画布 AI 视频工作台**
 无限画布 · 音画同步 · 768P 原生出片 · 一键部署到 Windows on ARM64
@@ -17,7 +17,7 @@
 
 ## 这是什么
 
-**MJ Studio** 是一套运行在本机的 AI 视频创作工作台。它以「无限画布 + 节点」的方式组织创作流程，通过 HTTP / WebSocket 直连本地 **ComfyUI**，把 **MiniMax H3**（音画同步、24fps、32kHz 立体声）等大模型的能力包装成可拖拽、可连线的创作画布。
+**AI短片/漫剧工作台** 是一套运行在本机的 AI 短片与漫剧创作工作台。它以「无限画布 + 节点」的方式组织创作流程，通过 HTTP / WebSocket 直连本地 **ComfyUI**，把 **MiniMax H3**（音画同步、24fps、32kHz 立体声）等大模型的能力包装成可拖拽、可连线的创作画布。
 
 所有推理都在你自己的机器上完成——没有云端排队，没有按次计费，素材不出本地。
 
@@ -25,7 +25,7 @@
 
 <div align="center">
 
-![MJ Studio 主界面](docs/screenshots/02-video-node.png)
+![主界面](docs/screenshots/02-video-node.png)
 
 <sub>在画布上创建视频节点，直接调参生成：H3 电影满血档 / 原生 768P / 20 步</sub>
 
