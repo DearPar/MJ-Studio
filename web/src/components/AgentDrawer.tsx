@@ -13,6 +13,7 @@ import {
   ScrollText,
 } from 'lucide-react';
 import { useStudioStore } from '../store/studioStore';
+import { LLMConfigPanel } from './LLMConfigPanel';
 import { api } from '../services/api';
 import type { ScriptShot } from '../types/canvas';
 
@@ -54,7 +55,7 @@ export const AgentDrawer: React.FC = () => {
 
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
-  const [showSettings, setShowSettings] = useState(false);
+  const [tab, setTab] = useState<'chat' | 'skills' | 'llm'>('chat');
   const [cfgEnabled, setCfgEnabled] = useState(false);
   const [cfgProvider, setCfgProvider] = useState('DeepSeek');
   const [cfgBaseUrl, setCfgBaseUrl] = useState('https://api.deepseek.com/v1');
@@ -76,7 +77,7 @@ export const AgentDrawer: React.FC = () => {
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (showSettings) setShowSettings(false);
+      if (tab !== 'chat') setTab('chat');
       else setAgentOpen(false);
     };
     window.addEventListener('mousedown', onOutside, true);
@@ -85,7 +86,7 @@ export const AgentDrawer: React.FC = () => {
       window.removeEventListener('mousedown', onOutside, true);
       window.removeEventListener('keydown', onKey);
     };
-  }, [agentOpen, showSettings, setAgentOpen]);
+  }, [agentOpen, tab, setAgentOpen]);
 
   useEffect(() => {
     if (!llmConfig) return;
@@ -201,7 +202,7 @@ export const AgentDrawer: React.FC = () => {
   return (
     <div
       ref={drawerRef}
-      className="fixed bottom-20 right-5 z-[44] flex h-[560px] w-[408px] flex-col overflow-hidden rounded-[20px] libtv-glass"
+      className="fixed right-0 top-12 bottom-0 z-[52] flex w-[420px] flex-col overflow-hidden rounded-l-[20px] libtv-glass shadow-[0_0_60px_rgba(0,0,0,0.45)]"
       onMouseDown={(e) => e.stopPropagation()}
     >
       <input
@@ -244,129 +245,42 @@ export const AgentDrawer: React.FC = () => {
             </div>
           </div>
         </div>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setShowSettings((v) => !v)}
-            className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] transition-colors ${
-              showSettings
-                ? 'bg-sky-500/20 text-sky-200'
-                : 'border border-white/[0.08] bg-white/[0.04] text-zinc-300 hover:bg-white/[0.1] hover:text-white'
-            }`}
-          >
-            <Settings2 className="h-3.5 w-3.5" />
-            <span>API / Skill</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setAgentOpen(false)}
-            className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/[0.08] hover:text-white"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setAgentOpen(false)}
+              title="关闭创作Agent"
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/[0.08] hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+                  </div>
       </div>
 
-      {showSettings ? (
-        /* Inline Custom LLM API + Hot-Reload skills/ Folder Config */
+      {/* 三分页标签栏 */}
+      <div className="flex items-center gap-1.5 border-b border-white/[0.07] px-3 py-2">
+        {([['chat', '创作对话'], ['skills', '技能 Skill'], ['llm', '大模型']] as const).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => setTab(key)}
+            className={`rounded-lg px-3 py-1.5 text-[11.5px] transition-colors ${
+              tab === key
+                ? 'border border-sky-400/40 bg-sky-500/20 text-sky-200'
+                : 'border border-transparent text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'llm' ? (
+        <div className="flex-1 overflow-y-auto p-4 text-[12px]">
+          <LLMConfigPanel />
+        </div>
+      ) : tab === 'skills' ? (
         <div className="flex-1 space-y-4 overflow-y-auto p-4 text-[12px]">
-          <div className="rounded-2xl border border-white/[0.08] bg-black/30 p-3.5 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="font-medium text-white">自定义满血大模型 API（OpenAI 兼容）</span>
-              <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-zinc-300">
-                <input
-                  type="checkbox"
-                  checked={cfgEnabled}
-                  onChange={(e) => setCfgEnabled(e.target.checked)}
-                  className="accent-sky-400"
-                />
-                启用
-              </label>
-            </div>
-            <div className="text-[10.5px] text-zinc-500">
-              启用后，Skill 技能节点改写、分镜拆解与提示词润色均自动使用此大模型；未启用则自动回退本机 Ollama 或离线规则引擎。
-            </div>
-
-            {/* Quick Provider Presets */}
-            <div className="flex flex-wrap gap-1.5">
-              {LLM_PRESETS.map((p) => (
-                <button
-                  key={p.label}
-                  type="button"
-                  onClick={() => {
-                    setCfgEnabled(true);
-                    setCfgProvider(p.providerName);
-                    setCfgBaseUrl(p.baseUrl);
-                    setCfgModel(p.model);
-                  }}
-                  className="rounded-lg border border-white/[0.08] bg-white/[0.04] px-2 py-1 text-[10.5px] text-zinc-300 hover:border-sky-400/40 hover:text-white"
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="space-y-2">
-              <div>
-                <div className="mb-1 text-[10.5px] text-zinc-400">API Base URL</div>
-                <input
-                  value={cfgBaseUrl}
-                  onChange={(e) => setCfgBaseUrl(e.target.value)}
-                  placeholder="https://api.deepseek.com/v1"
-                  className="w-full rounded-lg border border-white/10 bg-black/45 px-2.5 py-1.5 text-[11.5px] text-white outline-none focus:border-sky-400/60 select-text"
-                />
-              </div>
-              <div>
-                <div className="mb-1 text-[10.5px] text-zinc-400">API Key（仅保存在本机 db.json）</div>
-                <input
-                  type="password"
-                  value={cfgApiKey}
-                  onChange={(e) => setCfgApiKey(e.target.value)}
-                  placeholder="sk-..."
-                  className="w-full rounded-lg border border-white/10 bg-black/45 px-2.5 py-1.5 text-[11.5px] text-white outline-none focus:border-sky-400/60 select-text"
-                />
-              </div>
-              <div>
-                <div className="mb-1 text-[10.5px] text-zinc-400">模型名称 Model</div>
-                <input
-                  value={cfgModel}
-                  onChange={(e) => setCfgModel(e.target.value)}
-                  placeholder="deepseek-chat / gpt-4o / MiniMax-Text-01"
-                  className="w-full rounded-lg border border-white/10 bg-black/45 px-2.5 py-1.5 text-[11.5px] text-white outline-none focus:border-sky-400/60 select-text"
-                />
-              </div>
-            </div>
-
-            {testResult && (
-              <div
-                className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] ${
-                  testResult.ok ? 'bg-emerald-500/15 text-emerald-200' : 'bg-rose-500/15 text-rose-200'
-                }`}
-              >
-                {testResult.ok ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> : <AlertCircle className="h-3.5 w-3.5 shrink-0" />}
-                <span className="truncate">{testResult.msg}</span>
-              </div>
-            )}
-
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
-                disabled={testing}
-                onClick={handleTestLlm}
-                className="rounded-lg border border-white/10 bg-white/[0.05] px-3 py-1.5 text-[11.5px] text-zinc-200 hover:bg-white/[0.12]"
-              >
-                {testing ? '测试中…' : '测试连接'}
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveSettings}
-                className="rounded-lg bg-sky-500 px-3.5 py-1.5 text-[11.5px] font-semibold text-zinc-950 hover:bg-sky-400"
-              >
-                保存配置
-              </button>
-            </div>
-          </div>
-
           {/* Hot-Reload External skills/ folder */}
           <div className="rounded-2xl border border-white/[0.08] bg-black/30 p-3.5 space-y-2.5">
             <div className="flex items-center justify-between">

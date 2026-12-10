@@ -1519,10 +1519,23 @@ app.post('/api/project', (req, res) => {
 });
 
 // Serve built frontend in production
+// 缓存策略：入口 html 必须每次校验（否则浏览器缓存住旧版本，更新后看不到变化）；
+// 带内容指纹的 /assets/ 构建产物可以长缓存。
 if (fs.existsSync(WEB_DIST_DIR)) {
-  app.use(express.static(WEB_DIST_DIR));
+  app.use(
+    express.static(WEB_DIST_DIR, {
+      setHeaders(res, filePath) {
+        if (/[\\/]assets[\\/]/.test(filePath)) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        } else {
+          res.setHeader('Cache-Control', 'no-cache');
+        }
+      },
+    })
+  );
   app.get('*', (req, res, next) => {
     if (req.path.startsWith('/api') || req.path.startsWith('/media') || req.path.startsWith('/exports')) return next();
+    res.setHeader('Cache-Control', 'no-cache');
     res.sendFile(path.join(WEB_DIST_DIR, 'index.html'));
   });
 }
