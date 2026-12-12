@@ -28,9 +28,9 @@
 
 <div align="center">
 
-![主界面](docs/screenshots/02-video-node.png)
+![主界面](docs/screenshots/01-canvas.png)
 
-<sub>在画布上创建视频节点，直接调参生成：H3 电影满血档 / 原生 768P / 20 步</sub>
+<sub>一部 6 镜短片的完整链路：剧本 → 剧本生成器 → 3 张角色定妆 → 6 个镜头 → 剪辑器，全部在画布上连线</sub>
 
 </div>
 
@@ -38,13 +38,13 @@
 
 ## 效果演示
 
-下面这段 5 秒样片由本项目在本机生成（1344×768 / 20 步 / 含 32kHz 立体声），GIF 为原片抽帧：
+下面这支 31 秒短片《晚风穿过广播站》由本项目在本机完成：一句话写剧本 → 拆成 6 个分镜 → 出 3 张角色定妆图 → 逐镜渲染 → 拼接导出。全部镜头 960×544 / 24fps / 含 32kHz 立体声，无任何外部素材。
 
 <div align="center">
 
 ![演示](docs/media/demo.gif)
 
-<sub>完整样片见 [docs/media/demo-768p.mp4](docs/media/demo-768p.mp4) · 快速档样片见 [docs/media/demo-480p.mp4](docs/media/demo-480p.mp4)</sub>
+<sub>GIF 为成片前 5.5 秒抽帧 · 完整成片见 [docs/media/demo-film.mp4](docs/media/demo-film.mp4)（6 镜 / 31s）</sub>
 
 </div>
 
@@ -70,15 +70,17 @@ v1.1.0 的主线能力。四个动作串起一部片子的全部工序：
 - **AI 写剧本入口**：脚本面板与文本节点底部都能直接触发生成，产物落在画布上的文本节点里。
 - **创作 Agent 联动**：在 Agent 里说「帮我写个剧本」，剧本会直接以文本节点出现在视口中央，不用再点按钮。
 
-### 无限画布创作
-
-9 类节点自由连线：文本、剧本生成器、图片、视频、3D 导演台、剪辑器、音频、Skill 技能、LoRA 权重。支持多画布标签页、撤销重做、框选多选、缩放平移、缩略图导航、流水线预览。
-
 <div align="center">
 
-![画布](docs/screenshots/01-canvas.png)
+![分镜表与资产清单](docs/screenshots/02-script-panel.png)
+
+<sub>剧本生成器面板：上半是角色 / 场景 / 道具资产清单（勾选后铺画布），下半是结构化分镜表，每镜带景别、运镜、时长与三段式提示词</sub>
 
 </div>
+
+### 无限画布创作
+
+9 类节点自由连线：文本、剧本生成器、图片、视频、3D 导演台、剪辑器、音频、Skill 技能、LoRA 权重。支持多画布标签页、撤销重做、框选多选、缩放平移、缩略图导航、流水线预览；左侧「节点列表」可按名称搜索并一键把节点居中。
 
 ### MiniMax H3 全模态适配
 
@@ -91,6 +93,14 @@ v1.1.0 的主线能力。四个动作串起一部片子的全部工序：
 | 原生音轨 | 单次前向同步生成 32kHz 立体声拟音与配乐 |
 
 **画质档位**：480P / 544P / 768P。768P 走原生 `res_multistep + beta` 调度 + `BlockSparseAttention (sol-attn)` 稀疏加速 + `CRF 17`；低分辨率档位可自动接 3D Latent Upscaler 二阶段重绘至 768P（比盲像素超分更保五官）。
+
+<div align="center">
+
+![视频节点](docs/screenshots/03-video-node.png)
+
+<sub>视频节点：选中即出参数控制台，档位 / 模式 / 画幅 / 时长 / 批量数 / 原生音轨都在一行里，右下角实时给显存估算</sub>
+
+</div>
 
 ### 万相 Wan2.2：5B 与 14B 都已内置画布
 
@@ -126,25 +136,41 @@ v1.1.0 的主线能力。四个动作串起一部片子的全部工序：
 
 多角色分工（编剧 / 导演 / 分镜师等）+ LLM 编排层：模型只输出结构化动作（文本 / 图片 / 视频 / 流水线），由前端执行并落到画布。支持 OpenAI 与 Anthropic 两种协议、本地 Ollama、内置引擎（模型加载中的 503 会自动重试，不直接降级）。
 
+<div align="center">
+
+![创作 Agent](docs/screenshots/07-agent.png)
+
+<sub>右侧 Agent 抽屉：角色条可切换身份，对话里直接说要什么，剧本 / 图片 / 流水线会落到画布</sub>
+
+</div>
+
 ### 本机检验与模型推荐
 
 设置弹窗第二标签：显存 / 内存 / ComfyUI 在线 / 已装权重四张卡 + 按显存分档的推荐模型表（已装 · 待下载 + ModelScope 搜索）+ 工作流就绪度与排障依据。万相 5B 标注「画布已内置」，14B 在显存不足时标红「不推荐」。
+
+<div align="center">
+
+![硬件与推荐](docs/screenshots/06-settings-hardware.png)
+
+<sub>硬件与推荐：显存 / 内存 / ComfyUI / 已装权重一次看清，下面是「按显存推荐」与工作流就绪度，缺什么直接标出来</sub>
+
+</div>
 
 ### 运行依赖一键安装
 
 应用内安装 **ffmpeg / Python / ComfyUI**：装到项目 `deps/`，不写系统目录、免管理员权限；后台任务 + 阶段进度 + 可展开日志；装完自动写回 `.env` 立即生效。ComfyUI 若已在 WSL 或手动跑着，界面显示「外部实例在线」，不会误导重复安装。
 
+<div align="center">
+
+![生成引擎与工作流](docs/screenshots/05-settings-engine.png)
+
+<sub>设置 → 模型 → 生成引擎与工作流：三条依赖各自就绪状态、实际路径与一键重装，下方是所有内置工作流的在线校验</sub>
+
+</div>
+
 ### 算力可切换
 
 本地 ComfyUI 与任意远程 ComfyUI（仙宫云 / AutoDL / RunPod）一键切换。没有高配显卡也能用——本地只跑画布前端，推理走云端。
-
-<div align="center">
-
-![云端算力](docs/screenshots/04-cloud-gpu.png)
-
-<sub>本机实测：RTX Spark N1X，109GB 可用显存，已安装 7 个生成模型</sub>
-
-</div>
 
 ### 生成历史与资产库
 
@@ -152,7 +178,9 @@ v1.1.0 的主线能力。四个动作串起一部片子的全部工序：
 
 <div align="center">
 
-![资产库](docs/screenshots/03-asset-history.png)
+![资产库](docs/screenshots/04-assets.png)
+
+<sub>生成历史：角色定妆、场景空镜、镜头成片按时间铺开，带分辨率与时长，点一下就能拖回画布复用</sub>
 
 </div>
 
