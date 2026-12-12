@@ -24,6 +24,7 @@ export interface PromptSkillItem {
   format: 'md' | 'txt' | 'json';
   name: string;
   description: string;
+  category?: string;
   targets: string[];
   promptPrefix: string;
   promptSuffix: string;
@@ -73,6 +74,21 @@ export interface LlmConfig {
 export type VideoGenMode = 't2v' | 'i2v' | 'flf2v' | 'ref2va' | 'controlnet_union' | 'upscale_relayvsr' | 'upscale_seedvr2' | 'upscale_kandinsky';
 export type ImageGenMode = 't2i' | 'edit' | 'upscale_seedvr2' | 'upscale_kandinsky';
 
+/** 分镜里引用的资产（角色 / 场景 / 道具），名字对应 ScriptAsset.name */
+export interface ScriptAsset {
+  name: string;
+  prompt: string;
+  /** 命中资产库时直接复用库里的图，铺画布时免重新生成 */
+  imageUrl?: string;
+  fromLibrary?: boolean;
+}
+
+export interface ScriptAssets {
+  characters: ScriptAsset[];
+  scenes: ScriptAsset[];
+  props: ScriptAsset[];
+}
+
 export interface ScriptShot {
   id: string;
   shotNumber: number;
@@ -85,6 +101,10 @@ export interface ScriptShot {
   visual: string;
   dialogueAudio: string;
   h3Prompt: string;
+  /** 大模型分镜会补齐以下字段（规则引擎兜底时可能缺失） */
+  characters?: string[];
+  scene?: string;
+  props?: string[];
 }
 
 export type BoneRotationMap = Record<string, [number, number, number]>; // degrees [x, y, z]
@@ -297,6 +317,10 @@ export interface CanvasNode {
     targetDurationSec: number;
     shotCount: number;
     shots: ScriptShot[];
+    /** 分镜派生的资产清单（角色定妆 / 场景 / 道具），铺画布时生成对应图片节点 */
+    assets?: ScriptAssets;
+    /** 镜头衔接方式：ref=多图参考保持一致；chain=上一镜末帧接下一镜首帧 */
+    linkMode?: 'ref' | 'chain';
   };
   directorData?: DirectorState;
   editorData?: EditorState;
@@ -354,6 +378,10 @@ export interface CharacterItem {
   prompt: string;
   imageUrl?: string;
   voiceHint?: string;
+  /** 资产类别：人物 / 场景 / 道具（默认人物，兼容旧数据） */
+  kind?: 'character' | 'scene' | 'prop';
+  /** 来源说明，例如「来自画布 · 雨夜胶片」 */
+  source?: string;
 }
 
 export interface HardwareInfo {

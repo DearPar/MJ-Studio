@@ -79,6 +79,7 @@ export const AddNodeMenu: React.FC<Props> = ({ x, y, onSelectNode, onUploadFile,
 
   return (
     <div
+      data-i18n="true"
       ref={menuRef}
       style={{ left: Math.max(12, clampedX), top: Math.max(12, clampedY) }}
       className="fixed z-50 w-[214px] rounded-[16px] libtv-glass py-2.5 text-[13px] text-zinc-200 animate-in fade-in duration-100 notranslate"

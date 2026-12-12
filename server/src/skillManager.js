@@ -58,6 +58,15 @@ negative_prompt: deformed face, extra fingers, morphing clothes, flickering iden
   },
 ];
 
+// 技能分组顺序（与前端 web/src/utils/skillGroups.ts 保持一致）
+export const SKILL_CATEGORY_ORDER = ['quality', 'anatomy', 'consistency', 'reference', 'audio', 'style'];
+
+function normalizeCategory(raw) {
+  const key = String(raw || '').trim().toLowerCase();
+  if (!key) return 'other';
+  return SKILL_CATEGORY_ORDER.includes(key) ? key : 'other';
+}
+
 function sanitizeId(filename) {
   return String(filename)
     .replace(/\\/g, '/')
@@ -81,6 +90,7 @@ export function parseSkillDocument(rawText, filename = 'custom_skill.md', filePa
         format: 'json',
         name: obj.name || path.basename(filename, ext),
         description: obj.description || '',
+        category: normalizeCategory(obj.category || obj.group),
         targets: Array.isArray(obj.targets)
           ? obj.targets
           : String(obj.targets || 't2i,edit,t2v,i2v,flf2v,ref2va,script')
@@ -156,6 +166,7 @@ export function parseSkillDocument(rawText, filename = 'custom_skill.md', filePa
     format: ext === '.txt' ? 'txt' : 'md',
     name,
     description,
+    category: normalizeCategory(fm.category || fm.group),
     targets,
     promptPrefix: fm.prompt_prefix || fm.prefix || '',
     promptSuffix: fm.prompt_suffix || fm.suffix || '',
@@ -239,7 +250,16 @@ export class SkillManager {
       }
     }
 
-    skills.sort((a, b) => new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime());
+    // 先按分组顺序（画质 → 结构 → 一致性 → 参考 → 音效 → 风格 → 其他），组内按更新时间倒序
+    const catRank = (c) => {
+      const i = SKILL_CATEGORY_ORDER.indexOf(c);
+      return i === -1 ? SKILL_CATEGORY_ORDER.length : i;
+    };
+    skills.sort((a, b) => {
+      const diff = catRank(a.category) - catRank(b.category);
+      if (diff !== 0) return diff;
+      return new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime();
+    });
     return skills;
   }
 

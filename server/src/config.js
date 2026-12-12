@@ -54,6 +54,14 @@ function resolvePythonExe() {
       if (fs.existsSync(c)) return c;
     }
   }
+  // 安装包自带解释器（deps/python）：预装依赖开箱即用，不必等用户填路径
+  const bundled = path.join(
+    PROJECT_ROOT,
+    'deps',
+    'python',
+    process.platform === 'win32' ? 'python.exe' : path.join('bin', 'python3')
+  );
+  if (fs.existsSync(bundled)) return bundled;
   return process.platform === 'win32' ? 'python' : 'python3';
 }
 
@@ -68,11 +76,18 @@ function resolveModelsRoot() {
   return process.env.COMFY_MODELS_ROOT || '';
 }
 
-function resolveBinary(envKey, fallbackCmd) {
+function resolveBinary(envKey, fallbackCmd, depsRel = '') {
   const custom = process.env[envKey];
   if (custom && fs.existsSync(custom)) return custom;
+  // 安装包预装的二进制（deps/ffmpeg 等），免除用户手工配置
+  if (depsRel) {
+    const bundled = path.join(PROJECT_ROOT, 'deps', depsRel);
+    if (fs.existsSync(bundled)) return bundled;
+  }
   return fallbackCmd;
 }
+
+const IS_WIN = process.platform === 'win32';
 
 export const STUDIO_CONFIG = {
   projectRoot: PROJECT_ROOT,
@@ -81,8 +96,8 @@ export const STUDIO_CONFIG = {
   comfyDir: process.env.COMFYUI_DIR || '',
   pythonExe: resolvePythonExe(),
   modelsRoot: resolveModelsRoot(),
-  ffmpegPath: resolveBinary('FFMPEG_PATH', 'ffmpeg'),
-  ffprobePath: resolveBinary('FFPROBE_PATH', 'ffprobe'),
+  ffmpegPath: resolveBinary('FFMPEG_PATH', 'ffmpeg', IS_WIN ? 'ffmpeg\\ffmpeg.exe' : 'ffmpeg/ffmpeg'),
+  ffprobePath: resolveBinary('FFPROBE_PATH', 'ffprobe', IS_WIN ? 'ffmpeg\\ffprobe.exe' : 'ffmpeg/ffprobe'),
   hfHome: process.env.HF_HOME || path.join(os.homedir(), '.cache', 'huggingface'),
   torchHome: process.env.TORCH_HOME || path.join(os.homedir(), '.cache', 'torch'),
   localVlmDir: process.env.LOCAL_VLM_DIR || '',

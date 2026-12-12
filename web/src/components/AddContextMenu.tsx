@@ -92,6 +92,7 @@ export const AddContextMenu: React.FC<Props> = ({
 
   return (
     <div
+      data-i18n="true"
       ref={ref}
       style={{ left: clampedX, top: clampedY }}
       className="fixed z-50 w-[228px] rounded-[16px] libtv-glass py-2.5 text-[13px] text-zinc-200 notranslate"

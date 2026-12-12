@@ -7,11 +7,12 @@ import { STUDIO_CONFIG } from './config.js';
 
 const execFileAsync = promisify(execFile);
 
-const FFMPEG = STUDIO_CONFIG.ffmpegPath;
-const FFPROBE = STUDIO_CONFIG.ffprobePath;
+// 路径动态解析：一键安装 ffmpeg 后无需重启进程即可生效
+const ffmpegBin = () => STUDIO_CONFIG.ffmpegPath;
+const ffprobeBin = () => STUDIO_CONFIG.ffprobePath;
 
 export async function probeMedia(filePath) {
-  const { stdout } = await execFileAsync(FFPROBE, [
+  const { stdout } = await execFileAsync(ffprobeBin(), [
     '-v', 'quiet',
     '-print_format', 'json',
     '-show_format',
@@ -41,7 +42,7 @@ export async function extractLastFrame(videoPath, outDir) {
   const outPath = path.join(outDir, outName);
   const meta = await probeMedia(videoPath);
   const seekSec = Math.max(0, (meta.duration || 1) - 0.08);
-  await execFileAsync(FFMPEG, [
+  await execFileAsync(ffmpegBin(), [
     '-y',
     '-ss', String(seekSec.toFixed(3)),
     '-i', videoPath,
@@ -67,7 +68,7 @@ export async function trimVideoClip(videoPath, outDir, { startSec = 0, endSec = 
     args.push('-an');
   }
   args.push('-movflags', '+faststart', outPath);
-  await execFileAsync(FFMPEG, args, { timeout: 90000 });
+  await execFileAsync(ffmpegBin(), args, { timeout: 90000 });
   const outMeta = await probeMedia(outPath);
   return { filename: outName, fullPath: outPath, meta: outMeta };
 }
@@ -111,7 +112,7 @@ export async function cropVideoAspect(videoPath, outDir, aspect = '9:16', positi
     args.push('-an');
   }
   args.push('-movflags', '+faststart', outPath);
-  await execFileAsync(FFMPEG, args, { timeout: 90000 });
+  await execFileAsync(ffmpegBin(), args, { timeout: 90000 });
   const outMeta = await probeMedia(outPath);
   return { filename: outName, fullPath: outPath, meta: outMeta };
 }
@@ -127,7 +128,7 @@ export async function extractKeyframesStrip(videoPath, outDir, count = 8) {
     const seek = Math.max(0, Math.min(duration - 0.05, ts));
     const fname = `kf_${uuidv4().slice(0, 8)}.png`;
     const fpath = path.join(outDir, fname);
-    await execFileAsync(FFMPEG, [
+    await execFileAsync(ffmpegBin(), [
       '-y',
       '-ss', seek.toFixed(3),
       '-i', videoPath,
@@ -150,7 +151,7 @@ export async function extractAudio32kHz(videoPath, outDir) {
   fs.mkdirSync(outDir, { recursive: true });
   const outName = `audio32k_${uuidv4().slice(0, 8)}.wav`;
   const outPath = path.join(outDir, outName);
-  await execFileAsync(FFMPEG, [
+  await execFileAsync(ffmpegBin(), [
     '-y',
     '-i', videoPath,
     '-vn',
@@ -173,7 +174,7 @@ export async function trimAudioFile(audioPath, outDir, { startSec = 0, endSec = 
   if (endSec > startSec) args.push('-to', String(endSec));
   if (volumeDb !== 0) args.push('-af', `volume=${volumeDb}dB`);
   args.push('-acodec', 'pcm_s16le', '-ar', '32000', '-ac', '2', outPath);
-  await execFileAsync(FFMPEG, args, { timeout: 30000 });
+  await execFileAsync(ffmpegBin(), args, { timeout: 30000 });
   const peaks = await computeWaveformPeaks(outPath, 140);
   const meta = await probeMedia(outPath);
   return { filename: outName, fullPath: outPath, peaks, meta };
@@ -181,7 +182,7 @@ export async function trimAudioFile(audioPath, outDir, { startSec = 0, endSec = 
 
 export async function computeWaveformPeaks(mediaPath, barCount = 140) {
   try {
-    const { stdout } = await execFileAsync(FFMPEG, [
+    const { stdout } = await execFileAsync(ffmpegBin(), [
       '-v', 'quiet',
       '-i', mediaPath,
       '-ac', '1',
@@ -304,7 +305,7 @@ export async function exportTimelineVideo({
         segPath
       );
 
-      await execFileAsync(FFMPEG, args, { timeout: 120000 });
+      await execFileAsync(ffmpegBin(), args, { timeout: 120000 });
       normalizedSegments.push(segPath);
       totalDuration += effectiveDur;
     }
@@ -315,7 +316,7 @@ export async function exportTimelineVideo({
     fs.writeFileSync(listFile, listBody, 'utf8');
 
     const concatPath = path.join(tempDir, 'concat_video.mp4');
-    await execFileAsync(FFMPEG, [
+    await execFileAsync(ffmpegBin(), [
       '-y',
       '-f', 'concat',
       '-safe', '0',
@@ -368,7 +369,7 @@ export async function exportTimelineVideo({
         '-movflags', '+faststart',
         finalPath
       );
-      await execFileAsync(FFMPEG, mixArgs, { timeout: 120000 });
+      await execFileAsync(ffmpegBin(), mixArgs, { timeout: 120000 });
     }
 
     // 4. Optional burned-in SRT Chinese/English subtitles
@@ -386,7 +387,7 @@ export async function exportTimelineVideo({
       // Escape Windows drive colon and backslashes for FFmpeg subtitles filter
       const escapedSrt = srtPath.replace(/\\/g, '/').replace(/^([A-Za-z]):/, '$1\\:').replace(/'/g, "\\'");
       await execFileAsync(
-        FFMPEG,
+        ffmpegBin(),
         [
           '-y',
           '-i', finalPath,

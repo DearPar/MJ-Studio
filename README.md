@@ -2,14 +2,15 @@
 
 # AI短片/漫剧工作台
 
-**本地 ComfyUI + MiniMax H3 无限画布 AI 视频工作台**
-无限画布 · 音画同步 · 768P 原生出片 · 一键部署到 Windows on ARM64
+**本地 ComfyUI 无限画布 AI 视频工作台 · 从一句话到成片的全链路**
 
-![version](https://img.shields.io/badge/version-v0.2.0-6ea8fe?style=flat-square)
-![platform](https://img.shields.io/badge/platform-Windows%20ARM64-8a63d2?style=flat-square)
+无限画布 · 音画同步 · 剧本→分镜→资产→视频 · 768P 原生出片 · 一键部署
+
+![version](https://img.shields.io/badge/version-v1.1.0-6ea8fe?style=flat-square)
+![platform](https://img.shields.io/badge/platform-Windows%20ARM64%20%2F%20x64-8a63d2?style=flat-square)
 ![device](https://img.shields.io/badge/developed%20on-RTX%20Spark%20%C2%B7%20EdgeMesa%20N%20AI%2B-76b900?style=flat-square)
 ![license](https://img.shields.io/badge/license-MIT-3fb950?style=flat-square)
-![backend](https://img.shields.io/badge/backend-ComfyUI%20%2B%20MiniMax%20H3-d29922?style=flat-square)
+![backend](https://img.shields.io/badge/backend-ComfyUI%20%2B%20MiniMax%20H3%20%2B%20Wan2.2-d29922?style=flat-square)
 
 </div>
 
@@ -17,7 +18,9 @@
 
 ## 这是什么
 
-**AI短片/漫剧工作台** 是一套运行在本机的 AI 短片与漫剧创作工作台。它以「无限画布 + 节点」的方式组织创作流程，通过 HTTP / WebSocket 直连本地 **ComfyUI**，把 **MiniMax H3**（音画同步、24fps、32kHz 立体声）等大模型的能力包装成可拖拽、可连线的创作画布。
+**AI短片/漫剧工作台** 是一套运行在本机的 AI 短片与漫剧创作工作台。它以「无限画布 + 节点」的方式组织创作流程，通过 HTTP / WebSocket 直连本地 **ComfyUI**，把 **MiniMax H3**（音画同步、24fps、32kHz 立体声）、**万相 Wan2.2**（5B / 14B）、**MOSS-Image** 与各类超分模型包装成可拖拽、可连线的创作画布。
+
+它的目标不是「生成一段视频」，而是**把一部短片的完整工序搬进一个界面**：写剧本 → 拆分镜 → 抽角色/场景/道具资产 → 批量出图 → 逐镜出视频 → 拼接成片。中间任何一个环节都可以停下来改，改完继续。
 
 所有推理都在你自己的机器上完成——没有云端排队，没有按次计费，素材不出本地。
 
@@ -49,9 +52,27 @@
 
 ## 核心能力
 
+### 一句话到成片：全链路漫剧流水线
+
+v1.1.0 的主线能力。四个动作串起一部片子的全部工序：
+
+| 步骤 | 做什么 | 实现要点 |
+|---|---|---|
+| **① 写剧本** | 一句话梗概 + 风格 → 分场剧本（含台词） | 大模型生成；不可用时回落到「原话 + 四场骨架 + 失败原因」，画布上永远有一份可改的稿 |
+| **② 拆分镜** | 剧本 → 镜头表 + 角色/场景/道具资产清单 | 每镜带景别、运镜、资产引用与三段式 H3 提示词；严格 JSON + 括号配平抽取，失败自动重试一次 |
+| **③ 铺画布** | 勾选资产 → 一键生成资产节点与每镜视频节点并连线 | 连线顺序固定「角色 → 场景 → 道具」，保证 `<Picture n>` 序号稳定；铺完自动 `fitView` |
+| **④ 出片** | 批量出资产图 → 逐镜出视频 → 剪辑器拼接 | `ref` 模式并行（多图参考）、`chain` 模式串行（首尾帧连续） |
+
+细节能力：
+
+- **资产库（跨项目）**：角色 / 场景 / 道具三类统一入库，换项目、换画布直接复用定妆图；同名的库资产铺到画布时**零渲染**直接挂图，批量生成时自动跳过。
+- **首尾帧链式（FLF2V）**：`chain` 模式下上一镜末帧自动注入下一镜首帧（实机 SSIM ≈ 0.898，未加依赖时只有 0.295），保证镜头之间「接得上」。
+- **AI 写剧本入口**：脚本面板与文本节点底部都能直接触发生成，产物落在画布上的文本节点里。
+- **创作 Agent 联动**：在 Agent 里说「帮我写个剧本」，剧本会直接以文本节点出现在视口中央，不用再点按钮。
+
 ### 无限画布创作
 
-9 类节点自由连线：文本、剧本生成器、图片、视频、3D 导演台、剪辑器、音频、Skill 技能、LoRA 权重。支持多画布标签页、撤销重做、框选多选、缩放平移。
+9 类节点自由连线：文本、剧本生成器、图片、视频、3D 导演台、剪辑器、音频、Skill 技能、LoRA 权重。支持多画布标签页、撤销重做、框选多选、缩放平移、缩略图导航、流水线预览。
 
 <div align="center">
 
@@ -65,64 +86,53 @@
 |---|---|
 | 文生视频 / 图生视频 | 单图驱动，首帧可控 |
 | 首尾帧接续 (FLF2V) | 给定首帧与尾帧，模型补全中间运动 |
-| 多图参考 (Ref2VA) | 自动绑定 `<Picture 1..N>` 多角色参考图，保持人物一致性 |
+| 多图参考 (Ref2VA) | 自动绑定 `<Picture 1..N>` 多角色参考图，`ref_image_size="max"` 保留 2048px 短边细节 |
 | ControlNet Union 2.0 | 结构控制（深度 / 边缘 / 姿态） |
 | 原生音轨 | 单次前向同步生成 32kHz 立体声拟音与配乐 |
 
-**画质档位**：480P / 544P / 768P 三档。768P 走原生 `res_multistep + beta` 调度 + `BlockSparseAttention (sol-attn)` 稀疏加速；低分辨率档位可自动接 3D Latent Upscaler 二阶段重绘至 768P。
+**画质档位**：480P / 544P / 768P。768P 走原生 `res_multistep + beta` 调度 + `BlockSparseAttention (sol-attn)` 稀疏加速 + `CRF 17`；低分辨率档位可自动接 3D Latent Upscaler 二阶段重绘至 768P（比盲像素超分更保五官）。
 
-### 万相 Wan2.2 5B（第二模型家族）
+### 万相 Wan2.2：5B 与 14B 都已内置画布
 
-除 MiniMax H3，画布内置 **万相 Wan2.2 TI2V-5B**，与 H3 走同一套节点与队列：
+两代模型与 H3 共用同一套节点、队列与显存估算，切换只改一个下拉框。
 
-| 项 | 说明 |
-|---|---|
-| 工作流 | 对齐官方 `video_wan2_2_5B_ti2v`：UNet → umt5 → ModelSamplingSD3 → Wan22ImageToVideoLatent → KSampler → VAE → CreateVideo |
-| 采样 | `uni_pc` / `simple` / cfg 5 / shift 8 / 20 步 |
-| 尺寸 | 384P 640×384 · 480P 832×480 · 544P 960×544 · 768P 1280×704 |
-| 帧数 | 严格 `4k+1`（2s→49 帧、5s→121 帧），24fps |
-| 能力 | 文生视频、首帧图生；**无音轨**；首尾帧/多图参考会退化为首帧 |
-| 14B | 官方图已随仓库提供（`workflows/wan/`），但**画布暂未内置**，需在原生 ComfyUI 手动跑；显存门槛 40G+ |
+| 档位 | 模型 | 采样 | 能力 | 门槛 |
+|---|---|---|---|---|
+| **5B 文生/图生** | `wan2.2_ti2v_5B_fp16` + `umt5` + `wan2.2_vae` | `uni_pc` / cfg 5 / shift 8 / 20 步，24fps，帧数 `4k+1` | 文生视频、首帧图生；无音轨 | 约 9.3G 权重 |
+| **14B 4 步快速** | high+low 双 fp8 + lightx2v LoRA ×2 | 0→mid 加噪、mid→total 不加噪，cfg 1 / shift 5，16fps | 文生 / 图生 / 首尾帧 | 约 28.5G 常驻，建议 40G+ |
+| **14B 20 步原版** | 同上无蒸馏 | 双段采样，cfg 4 / shift 8 | 同上，动态更足、约 5 倍耗时 | 同上 |
 
-选中该档位会自动落到 832×480 · 2s 的轻量默认值，避免继承 H3 的 768P/5s 直接吃满显存。
+- **尺寸**：384P 640×384 · 480P 832×480 · 544P 960×544 · 768P 1280×704
+- **VAE 有坑**：5B 用 `wan2.2_vae`，14B **必须** `wan_2.1_vae`；14B 图生必须走 `WanImageToVideo`（不是 5B 的 `Wan22ImageToVideoLatent`）
+- **缺权重不静默失败**：直接报中文错误并给出下载指引
 
-### 万相 Wan2.2 14B 实测
+14B 实测（RTX Spark，832×480 · 2s / 33 帧）：4 步档约 **42 秒**，20 步原版约 **3 分 45 秒**；三种模式（t2v / i2v / flf2v）均已真实出片。
 
-在 RTX Spark（55GB 专用显存）上的实测数据，便于估算成本：
+### 模型中心与引擎管理
 
-| 档位 | 采样 | 832×480 · 2s（33帧）耗时 |
-|---|---|---|
-| **4步快速** | 0→2 高噪 + 2→4 低噪，lightx2v LoRA ×2，cfg1 / shift5 | **约 42 秒** |
-| **20步原版** | 0→10 高噪 + 10→20 低噪，无 LoRA，cfg4 / shift8 | **约 3 分 45 秒** |
+- **ModelScope 国内镜像直下**：搜索、下载、进度与断点续传都在界面里
+- **多模型切换**：主权重文件可按节点指定，显示体积与所属系列，跨系列标黄警告
+- **严格回退**：指定的权重不存在时回退预设，**绝不静默换成别的权重**
+- **引擎自动探测**：`8188 / 8189 / 8000 / 8190` 全部探测，能认领已在运行的外部实例（含 WSL），按端口探活，避免重复 spawn 抢显存
 
-- 三种模式均已真实出片：文生 832×480、首尾帧 640×384、图生 640×384，均为 h264 / 16fps
-- 权重合计约 56.8GB：t2v 与 i2v 各一对 high+low fp8（4 × 13.3G）+ lightx2v LoRA（4 × 1.1G）+ `wan_2.1_vae`
-- 显存估算：480P·5s 约 32G；768P（1280×704）≥5s 不建议在 55G 以下显存运行
-- 首尾帧与图生走 **i2v 双模型**，纯文生走 **t2v 双模型**；VAE 必须是 `wan_2.1_vae`（不是 5B 的 `wan2.2_vae`）
+### 提示词工坊与 Skill 体系
 
-### 模型权重可选
+- **工坊**：选模板 → 填出片类型 / 风格 / 题材 → 生成 → 一键写入当前节点；可「不使用模板」按通用影视公式直出
+- **导入**：`.md / .txt / .json / .docx` 整包导入（单次最多 60 个，`.docx` 自动抽取正文；旧版 `.doc` 明确拒绝并提示另存）
+- **分组**：技能按画质 / 角色 / 构图 / 物理 / 音频等类别分组展示
+- **护栏**：H3 为 `BasicGuider (CFG = 1.0)` 无负面分支，编译器内置防否定词反噬校验；小模型改写后必须通过 `hasMetaEchoOrPoison()` 校验，否则降级到确定性三段式合成器
 
-每个视频/生图节点都能在参数面板里指定**具体权重文件**（而不是只选预设档位）：
+### 创作 Agent
 
-- 下拉列出本机全部主权重，显示体积与所属系列，同系列排前面
-- 选到跨系列权重会黄色警告（跨系列提交一般会报错）
-- 留空 = 跟随预设自动匹配；指定的文件若不存在会安全回退，不会静默换成别的权重
-
-### 提示词工坊
-
-- 选模板（`skills/` 里的提示词体系）→ 填题材/风格/出片类型 → 生成 → 一键写入当前节点
-- 支持「不使用模板」直接按通用影视公式生成
-- 支持**整包导入**网盘下载的提示词文件夹（`.md / .txt / .json / .docx`，单次最多 60 个；docx 自动抽取正文）
-- 生成走本机配置的 LLM，兼容 OpenAI 与 Anthropic 两种协议
+多角色分工（编剧 / 导演 / 分镜师等）+ LLM 编排层：模型只输出结构化动作（文本 / 图片 / 视频 / 流水线），由前端执行并落到画布。支持 OpenAI 与 Anthropic 两种协议、本地 Ollama、内置引擎（模型加载中的 503 会自动重试，不直接降级）。
 
 ### 本机检验与模型推荐
 
-设置弹窗新增「本机检验与推荐」标签页：显存/内存/ComfyUI 在线状态、按显存分档的模型推荐（已装/待下载）、工作流就绪度与排障提示。数据来自 `/api/recommend`，与节点参数面板共用同一份硬件采样。
+设置弹窗第二标签：显存 / 内存 / ComfyUI 在线 / 已装权重四张卡 + 按显存分档的推荐模型表（已装 · 待下载 + ModelScope 搜索）+ 工作流就绪度与排障依据。万相 5B 标注「画布已内置」，14B 在显存不足时标红「不推荐」。
 
-### 真实生效的 LoRA 与 Skill
+### 运行依赖一键安装
 
-- **LoRA 节点**：单/多 LoRA 串联、独立强度、触发词自动注入、`.safetensors` 直接拖入
-- **Skill 节点**：`.md / .txt / .json` 热加载，内置 MiniMax H3 三段式提示词编排与防否定词反噬护栏
+应用内安装 **ffmpeg / Python / ComfyUI**：装到项目 `deps/`，不写系统目录、免管理员权限；后台任务 + 阶段进度 + 可展开日志；装完自动写回 `.env` 立即生效。ComfyUI 若已在 WSL 或手动跑着，界面显示「外部实例在线」，不会误导重复安装。
 
 ### 算力可切换
 
@@ -138,7 +148,7 @@
 
 ### 生成历史与资产库
 
-所有产出自动归档，支持预览、复用、导出。
+所有产出自动归档，支持预览、复用、导出；整库可备份为 JSON / zip 并导入还原。
 
 <div align="center">
 
@@ -146,15 +156,27 @@
 
 </div>
 
+### 桌面分发与稳定性
+
+- **NSIS 安装程序**（ARM64 / x64）+ 桌面 exe 启动器；卸载时 `RMDir /r` 后再加一层系统清理，避免只读/长路径残留
+- **便携包**：Windows ARM64 / Windows x64 / macOS Apple Silicon，包内自带 Node 运行时，解压即用
+- **快速启动器**：状态面板（Studio / ComfyUI / 内置引擎 + 依赖 + 画布统计）、接口自检、日志目录、一键启停
+- **项目乐观锁**：多窗口同时编辑时，后保存的一方收到 409 并自动采用服务端版本，不再互相覆盖
+- **界面语言**：简体 / 繁体中文（opencc 字形转换，只作用于界面文案，不改写提示词与正文）
+- **数据目录可切换**：媒体 / 资产 / 队列 / 项目随 `STUDIO_DATA_DIR` 走
+
 ---
 
 ## 快速开始
 
-### 方式一：一键安装包（推荐，Windows ARM64）
+### 方式一：安装包（推荐）
 
-从 [Releases](../../releases) 下载 `MJ-Studio-ARM64-Installer.zip`（约 124 MB），解压后双击 `安装.cmd`。
+| 场景 | 方式 |
+|---|---|
+| Windows 11 ARM64 | 下载 `MJ-Studio-ARM64-Installer.zip`，解压双击 `安装.cmd`（7 阶段、可续跑） |
+| 已装好 ComfyUI | 下载 `Qiyu-Studio-Setup-*.exe`（NSIS 安装程序）或用三平台便携包，双击启动器即可 |
 
-安装器会依次完成 7 个阶段，**每步写状态文件，中断后重跑自动续传**：
+安装器流程（每步写状态文件，中断后重跑自动续传）：
 
 ```
 check   架构 / 系统 / 虚拟化 / 内存 / 显存 / 磁盘 / 网络 / 端口 预检
@@ -166,19 +188,15 @@ studio  部署预构建前端 + 便携 Node + ffmpeg
 verify  启动 ComfyUI，校验 GPU / 节点 / 模型
 ```
 
-支持降档省时间：
-
 ```powershell
 .\installer\install\Install.ps1 -Tier core         # 只装出片必需模型（约 57GB）
 .\installer\install\Install.ps1 -SkipModels        # 先跳过模型
 .\installer\install\Install.ps1 -Phases wsl,torch  # 只跑指定阶段
 ```
 
-> 安装器不会碰你已有的 WSL 发行版，会新建独立实例，数据全部隔离在自己的目录里。
-
 ### 方式二：从源码运行
 
-前置：Node.js ≥ 18、可访问的 ComfyUI（本地或远程）、MiniMax H3 模型权重。
+前置：Node.js ≥ 18、可访问的 ComfyUI（本地或远程）、对应模型权重。
 
 ```bash
 git clone <本仓库地址>
@@ -189,11 +207,18 @@ cp .env.example .env # 填写 COMFYUI_URL 等配置
 npm start            # 启动，默认 http://127.0.0.1:3090
 ```
 
-前端单独开发：
+Windows 用户也可直接双击 `一键安装.cmd` → `启动-全套.cmd`；停止用 `停止-全套.cmd`。
 
-```bash
-npm run dev:server   # 后端热重载
-npm run dev:web      # 前端 dev server
+常用 `.env` 配置：
+
+```env
+PORT=3090
+COMFYUI_URL=http://127.0.0.1:8188
+COMFYUI_DIR=D:\ComfyUI
+COMFY_MODELS_ROOT=D:\ComfyUI\models
+# 可选
+# STUDIO_DATA_DIR=D:\QiyuData
+# STUDIO_DEPS_DIR=D:\QiyuDeps
 ```
 
 ---
@@ -244,10 +269,14 @@ wsl -d Ubuntu-24.04 -- nvidia-smi
 | 快速草稿 | 864×480 | 8 步 + turbo LoRA | **2 分 05 秒** |
 | 多图参考 | 864×480 | 4 步 + ref LoRA | 4 分 09 秒（含换入 19.5GB 参考模型） |
 | **满血档** | **1344×768** | **20 步，无 LoRA** | **16 分 46 秒** |
+| 万相 5B | 832×480 · 2s | 20 步 | 约 **1 分 40 秒** |
+| 万相 14B 快速 | 832×480 · 2s | 4 步 + LoRA ×2 | 约 **42 秒** |
 
 满血档的耗时结构值得注意：前 3 步约占 6 分钟（kernel 编译与显存布局的一次性开销），之后稳定在 25–30 秒/步。**批量出片时从第二个任务开始会明显更快**，不要拿首个任务的速度当平均值。
 
 产出规格：`h264 High 1344×768 yuv420p bt709 / 24fps / 124 帧 / 5.167s` + `aac LC 32kHz 立体声`。
+
+全链路实机演示（3 镜短片）：写剧本 20s → 拆镜 + 抽资产 50s → 11 张资产图约 5.5 分钟 → 3 镜串行渲染 10.12s / 10.83s / 8.71s，全部 `completed`，页面 0 报错。
 
 ---
 
@@ -258,12 +287,13 @@ wsl -d Ubuntu-24.04 -- nvidia-smi
 - 仓库本体是纯 JS/TS + 纯 Python 标准库脚本，无 `.node` / `.dll` 原生插件
 - ComfyUI 的二进制依赖（`comfy-angle`、`comfy-kitchen`、`blake3`、`av`、`kornia-rs`）在 Linux aarch64 上**全部有预编译 wheel**
 - `BlockSparseAttention`、`MiniMaxH3ReferenceToVideo` 等关键节点是 ComfyUI 0.47 **官方内置**，不需要第三方自定义节点
+- 万相 Wan2.2 同样是 ComfyUI 官方内置节点，x86 / ARM64 表现一致
 
 需要注意的是：**目前无法纯 Windows 原生运行 ComfyUI**。`comfy-angle` / `comfy-kitchen` / `comfy-aimdo` 三个包没有 `win_arm64` 轮子。因此本项目的架构是：
 
 ```
 Windows 11 ARM64
-├─ 原生 ARM64 Node ──── MJ Studio 前端 + API   :3090
+├─ 原生 ARM64 Node ──── 工作台前端 + API      :3090
 └─ WSL2 Ubuntu aarch64
      └─ ComfyUI + PyTorch CUDA                :8188
           └─ /dev/dxg GPU 直通 → RTX Spark
@@ -279,62 +309,72 @@ Windows 11 ARM64
 
 ```
 mj-studio/
-├── server/              后端服务（Express + WS，ComfyUI 桥接）
-│   ├── src/
-│   │   ├── index.js            API 路由与静态服务
-│   │   ├── workflowBuilder.js  工作流编译（H3 / 万相 / 超分，模型自动匹配与参数注入）
-│   │   ├── comfyBridge.js      ComfyUI 连接、节点与模型探测
-│   │   ├── llmClient.js        双协议 LLM 客户端（OpenAI / Anthropic）
-│   │   └── queueManager.js     生成队列与任务状态
-│   └── scripts/         Word/Excel/PDF 解析、本地 VLM（纯标准库）
-├── web/                 前端（React + Vite + Three.js + Tailwind）
-│   └── src/
-│       ├── components/  画布、节点、面板、提示词工坊、本机检验
-│       ├── hooks/       useHardware（硬件/推荐数据共享）
-│       └── utils/       权重文件分类与兼容性判断
-├── workflows/           13 套内置 ComfyUI 工作流（含 4 套万相官方图）
-├── skills/              Skill 技能文件（可自行导入提示词体系）
+├── server/src/          后端服务（Express + WS）
+│   ├── index.js               API 路由与静态服务
+│   ├── workflowBuilder.js     工作流编译（H3 / 万相 / 超分，模型匹配与参数注入）
+│   ├── storyboardEngine.js    剧本生成与分镜拆解（严格 JSON + 兜底）
+│   ├── agentOrchestrator.js   创作 Agent 编排层（结构化动作）
+│   ├── modelHub.js            模型中心（ModelScope 搜索/下载/状态）
+│   ├── depInstaller.js        ffmpeg / Python / ComfyUI 一键安装
+│   ├── assetStore.js          项目、资产、备份
+│   └── queueManager.js        生成队列、串行链路、依赖注入
+├── web/src/             前端（React 18 + Vite + Three.js + Tailwind + Zustand）
+│   ├── components/           画布、节点、面板、提示词工坊、本机检验
+│   └── components/settings/  设置页七分区（通用/模型/Agent/画布/缓存/通知/关于）
+├── workflows/           14 套内置 ComfyUI 工作流（含万相官方原图）
+├── skills/              提示词 Skill 模板（.md / .json）与分组体系
+├── packaging/           NSIS 安装程序 + 三平台便携包构建
 ├── installer/           Windows ARM64 一键安装器（PowerShell + Shell）
-├── docs/                截图、演示素材、安装文档
-│   └── ARM64-部署白皮书.md   架构决策 / 性能标定 / 14 个踩坑记录
-└── launch-all.ps1       一键启动器（幂等，自动检测服务状态）
+├── docs/                截图、演示素材、ARM64 部署白皮书
+├── ops/                 运维与验证脚本（冒烟测试、链路校验、模型下载）
+└── DEV_NOTES.md         架构约束与踩坑铁律（贡献者必读）
 ```
 
 ---
 
 ## 版本
 
+完整更新记录见 [CHANGELOG.md](CHANGELOG.md)。
+
+### v1.1.0 — 全链路成片 + 双模型家族（当前版本）
+
+主题：**从「能做一段视频」升级为「能做完一部短片」**。
+
+- ✅ **剧本 → 分镜 → 资产 → 视频全链路**：一句话写剧本、大模型拆镜、资产清单勾选、一键铺画布、批量出资产图、逐镜出片、剪辑器拼接
+- ✅ **资产库跨项目复用**（角色 / 场景 / 道具），同名库资产零渲染挂图
+- ✅ **首尾帧链式衔接（FLF2V）**：`dependsOnNodeIds` 真正传帧，实机 SSIM ≈ 0.898
+- ✅ **万相 Wan2.2 14B 画布内置**：4 步快速 / 20 步原版，t2v / i2v / flf2v 三模式，与 5B 同队列
+- ✅ **模型中心**：ModelScope 国内镜像直下、多模型切换、下载状态、引擎路径自动探测
+- ✅ **运行依赖一键安装**：ffmpeg / Python / ComfyUI 装进 `deps/`，免管理员、立即生效
+- ✅ **创作 Agent**：角色化分工 + LLM 编排，剧本直接落到画布文本节点
+- ✅ **技能分组 + 设置页七分区 + 流水线预览**
+- ✅ **桌面分发**：NSIS 安装程序（ARM64 / x64）、三平台便携包、交互式快速启动器
+- ✅ **繁体中文界面 / 数据目录切换 / 备份导出导入 / MCP 预留**
+- 🐞 **项目保存乐观锁**：修复多窗口互相覆盖导致项目丢失
+- 🐞 **引擎认领外部实例**：不再重复 spawn 抢显存
+- 🐞 权重扫描不再因软链/不可读条目导致 `/api/hardware` 500
+- 🐞 安装包卸载残留：`RMDir /r` 后再加系统级兜底清理
+
 ### v0.2.0 — 多模型 + 提示词工坊
 
-在 v0.0.1 的画布与 H3 链路上，补齐「选什么模型、写什么提示词、本机能不能跑」三件事：
-
-- ✅ **万相 Wan2.2 5B 内置**：与 H3 同一套节点/队列，文生视频 + 首帧图生，帧数 4k+1 对齐
-- ✅ **模型权重可选**：节点级指定 `safetensors` 文件，带系列标注与跨系列警告，找不到自动回退
-- ✅ **提示词工坊**：模板 → 题材 → 生成 → 写入节点；支持整包导入 `.md/.txt/.json` 模板文件夹
-- ✅ **本机检验与推荐**：设置页新增标签，显存分档、模型已装/待下载、工作流就绪度
-- ✅ **LLM 双协议**：OpenAI `/chat/completions` 与 Anthropic `/v1/messages` 自动识别
-- 🐞 修正显存估算不认 `resolution` 字段、所有档位都按 544P 估算的问题
-- 🐞 权重扫描不再因单个软链/不可读条目导致 `/api/hardware` 500
+- ✅ 万相 Wan2.2 5B 内置；模型权重可选（节点级指定 `.safetensors`）
+- ✅ 提示词工坊；本机检验与推荐
+- ✅ LLM 双协议（OpenAI / Anthropic）
 
 ### v0.0.1 — 首个公开预览版
 
-这是本项目的第一个对外版本（内部记作 0.01），聚焦「能在 Windows ARM64 上一键跑起来」：
-
-- ✅ 完整的无限画布视频工作台
-- ✅ MiniMax H3 全链路：T2V / I2V / FLF2V / Ref2VA / ControlNet
-- ✅ Windows ARM64 一键安装器（7 阶段、可续跑、跨机器适配）
-- ✅ ARM64 原生运行时（Node / ffmpeg / PyTorch aarch64）
-- ✅ 12 套工作流全部验证通过
-- ✅ 幂等启动器：服务已在跑则跳过，不再盲等超时
+- ✅ 完整无限画布 + MiniMax H3 全链路（T2V / I2V / FLF2V / Ref2VA / ControlNet）
+- ✅ Windows ARM64 一键安装器（7 阶段、可续跑）+ 12 套验证通过的工作流
 
 ### 已知限制
 
-- 仅支持 **Windows 11 ARM64**；x64 机器需自行改用对应运行时
-- ComfyUI 必须跑在 WSL2 内（原因见上文兼容性说明）
-- 全量模型约 **118 GB**，安装前请预留 145 GB 磁盘
-- 单次生成上限受显存与模型限制，长视频需分段接续
-- 万相 5B **不产音轨**，仅支持首帧图生；768P（1280×704）≥5s 在 16GB 显存上偏吃力
-- 万相 14B（首尾帧 / 高画质）需 40G+ 显存且**画布暂未内置**，只能导入原生 ComfyUI 手动跑；旧版 `.doc` 需另存为 `.docx`
+- 深度适配 **Windows 11 ARM64**；x64 / macOS 可跑源码与便携包，但一键安装器目前只覆盖 Windows ARM64
+- ARM64 上 ComfyUI 必须跑在 WSL2 内（原因见上文兼容性说明）
+- 全量模型约 **118 GB**（H3 套件 42.5GB + 万相 14B 约 56.8GB），安装前请预留充足磁盘
+- 万相 5B / 14B **不产音轨**；需要声音时用 H3 出片或在剪辑器里配音
+- 万相 14B 建议 **40GB+** 显存；显存不足请用 5B 或 14B 4 步档
+- 单次生成时长受显存与模型限制，长片需分段接续（或用首尾帧链式）
+- 旧版 `.doc` 需另存为 `.docx` 后导入
 
 > 💡 ComfyUI 装在 WSL 内时，可在 `.env` 里把 `COMFY_MODELS_ROOT` 指向
 > `\\wsl.localhost\<发行版>\root\comfyui\ComfyUI\models`，设置页即可显示权重体积与重复权重审计。
@@ -345,7 +385,7 @@ mj-studio/
 
 本项目基于 [qiyu2040-glitch/qiyu-studio](https://github.com/qiyu2040-glitch/qiyu-studio)（MIT License）二次开发，感谢原作者的开源工作。
 
-模型与工作流来自 Comfy-Org 及各上游模型作者；MiniMax H3 相关权重请遵循其各自的许可协议。
+模型与工作流来自 Comfy-Org、阿里万相、MiniMax 及各上游模型作者；相关权重请遵循其各自的许可协议。
 
 ## 许可
 

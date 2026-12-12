@@ -14,6 +14,7 @@ import {
   VolumeX,
   Maximize2,
   Sparkles,
+  Star,
   CheckCircle2,
   AlertCircle,
   ScrollText,
@@ -82,6 +83,54 @@ export const NodeCard: React.FC<Props> = ({
   const refreshComfy = useStudioStore((s) => s.refreshComfy);
   const pushToast = useStudioStore((s) => s.pushToast);
   const [reversingPrompt, setReversingPrompt] = useState(false);
+  const [textWriting, setTextWriting] = useState(false);
+  const [savingLib, setSavingLib] = useState(false);
+
+  /** 把这张图存入资产库：按标题前缀自动归类为角色 / 场景 / 道具 */
+  const handleSaveToLibrary = async () => {
+    if (!node.mediaUrl || savingLib) return;
+    setSavingLib(true);
+    try {
+      const kind: 'character' | 'scene' | 'prop' = node.title.startsWith('场景')
+        ? 'scene'
+        : node.title.startsWith('道具')
+          ? 'prop'
+          : 'character';
+      const name = node.title.replace(/^(角色|场景|道具)\s*·\s*/, '').slice(0, 20) || node.title;
+      await api.saveCharacter({
+        name,
+        tag: '资产库',
+        description: (node.prompt || '').slice(0, 80),
+        prompt: node.prompt || '',
+        imageUrl: node.mediaUrl,
+        kind,
+        source: '来自画布',
+      });
+      const label = kind === 'character' ? '角色库' : kind === 'scene' ? '场景库' : '道具库';
+      useStudioStore.getState().pushToast(`已存入${label}：${name}（下次写剧本可直接复用这张图）`, 'success');
+      await useStudioStore.getState().refreshCharacters().catch(() => {});
+    } catch (err) {
+      useStudioStore.getState().pushToast(`入库失败：${(err as Error).message}`, 'error');
+    } finally {
+      setSavingLib(false);
+    }
+  };
+
+  /** 文本框里直接让本地大模型写剧本：以输入内容为梗概，生成后替换文本 */
+  const handleAiWriteText = async () => {
+    if (textWriting) return;
+    setTextWriting(true);
+    try {
+      const res = await api.writeScript({ idea: (node.text || '').trim(), durationSec: 60 });
+      const { updateNode: patchNode, pushToast: toast } = useStudioStore.getState();
+      patchNode(node.id, { text: res.scriptText });
+      toast(`已生成剧本《${res.title}》：${res.beats.length} 场 · ${res.characters.length} 角色`, 'success');
+    } catch (err) {
+      useStudioStore.getState().pushToast((err as Error).message, 'error');
+    } finally {
+      setTextWriting(false);
+    }
+  };
   const [uploadingLora, setUploadingLora] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [editingTitle, setEditingTitle] = useState(false);
@@ -471,6 +520,19 @@ export const NodeCard: React.FC<Props> = ({
                   )}
                   <button
                     type="button"
+                    disabled={savingLib}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleSaveToLibrary();
+                    }}
+                    title="把这张图存入资产库（角色/场景/道具），后续剧本可直接复用，保证跨片一致"
+                    className="flex items-center gap-1 rounded-md border border-emerald-400/35 bg-black/70 px-2 py-0.5 text-[10px] text-emerald-200 backdrop-blur hover:bg-emerald-500/25 disabled:opacity-50"
+                  >
+                    {savingLib ? <Loader2 className="h-2.5 w-2.5 animate-spin" /> : <Star className="h-2.5 w-2.5" />}
+                    存入资产库
+                  </button>
+                  <button
+                    type="button"
                     disabled={reversingPrompt}
                     onClick={(e) => {
                       e.stopPropagation();
@@ -529,6 +591,18 @@ export const NodeCard: React.FC<Props> = ({
                 <div className="mt-2 flex items-center justify-between border-t border-white/[0.06] pt-2 text-[10.5px] text-zinc-500">
                   <span>{node.text?.length || 0} 字 · 右侧 + 连线注入</span>
                   <div className="flex items-center gap-1">
+                    {(
+                      <button
+                        type="button"
+                        disabled={textWriting}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onClick={handleAiWriteText}
+                        title="用本地大模型把当前文字扩写成完整短剧本（含人物 / 场景 / 道具）"
+                        className="rounded-md bg-violet-500/20 px-2 py-0.5 text-violet-200 hover:bg-violet-500/30 disabled:opacity-50"
+                      >
+                        {textWriting ? '写作中…' : 'AI 写剧本'}
+                      </button>
+                    )}
                     {upstreamImageWithMedia && (
                       <button
                         type="button"

@@ -1,63 +1,67 @@
 import React, { useEffect, useState } from 'react';
-import { X, Cpu, CheckCircle2, AlertTriangle, Download, Play, Trash2, RefreshCw, Loader2, Power, Terminal } from 'lucide-react';
+import {
+  X,
+  Settings,
+  Globe2,
+  Boxes,
+  Bot,
+  Grid3x3,
+  HardDrive,
+  BellRing,
+  Info,
+  Power,
+  Loader2,
+  Cpu,
+} from 'lucide-react';
 import { useStudioStore } from '../store/studioStore';
+import type { SettingsSection } from '../store/studioStore';
 import { api } from '../services/api';
-import { useHardware } from '../hooks/useHardware';
-import { RecommendPanel } from './RecommendPanel';
-import { LLMConfigPanel } from './LLMConfigPanel';
+import { GeneralSection } from './settings/GeneralSection';
+import { ModelsSection } from './settings/ModelsSection';
+import { AgentSection } from './settings/AgentSection';
+import { CanvasSection } from './settings/CanvasSection';
+import { CacheSection } from './settings/CacheSection';
+import { NotificationSection } from './settings/NotificationSection';
+import { AboutSection } from './settings/AboutSection';
+import { loadPrefs, savePrefs } from '../utils/settingsPrefs';
+
+const SECTIONS: Array<{ id: SettingsSection; label: string; desc: string; Icon: React.FC<{ className?: string }> }> = [
+  { id: 'general', label: '通用', desc: '语言、外观与提醒偏好', Icon: Globe2 },
+  { id: 'models', label: '模型', desc: '供应商 → 模式 → 模型，生成引擎与工作流', Icon: Boxes },
+  { id: 'agent', label: '创作 Agent', desc: 'Agent 能力、挂载技能与工具链', Icon: Bot },
+  { id: 'canvas', label: '画布', desc: '吸附、小地图、视图与渲染口径', Icon: Grid3x3 },
+  { id: 'cache', label: '缓存', desc: '数据目录、空间占用与未引用文件', Icon: HardDrive },
+  { id: 'notification', label: '通知', desc: '系统通知权限与提醒阈值', Icon: BellRing },
+  { id: 'about', label: '关于', desc: '版本、运行环境与第三方组件', Icon: Info },
+];
 
 export const HardwareWorkflowModal: React.FC = () => {
   const open = useStudioStore((s) => s.hardwareModalOpen);
   const setOpen = useStudioStore((s) => s.setHardwareModalOpen);
-  const { hardware } = useHardware();
-  const comfy = useStudioStore((s) => s.comfy);
-  const refreshComfy = useStudioStore((s) => s.refreshComfy);
+  const section = useStudioStore((s) => s.hardwareModalTab);
+  const setSection = (id: SettingsSection) => useStudioStore.setState({ hardwareModalTab: id });
+  const modelsSubTab = useStudioStore((s) => s.settingsSubTab);
+  const setModelsSubTab = useStudioStore((s) => s.setSettingsSubTab);
   const pushToast = useStudioStore((s) => s.pushToast);
-  const storeTab = useStudioStore((s) => s.hardwareModalTab);
-  const [tab, setTab] = useState<'engine' | 'check' | 'llm'>(storeTab);
-  // 打开时按调用方预选的标签定位（如提示词工坊直达「大语言模型」）
-  useEffect(() => {
-    if (open) setTab(useStudioStore.getState().hardwareModalTab);
-  }, [open]);
-
-  const [workflows, setWorkflows] = useState<Array<{ filename: string; nodeCount: number; linkCount: number; groups: string[] }>>([]);
-  const [validation, setValidation] = useState<Record<string, { missingNodes: string[] }>>({});
-  const [starting, setStarting] = useState(false);
-  const [validating, setValidating] = useState(false);
-  const [dupAudit, setDupAudit] = useState<{
-    root: string;
-    totalReclaimableGB: number;
-    groups: Array<{
-      fingerprint: string;
-      basename: string;
-      category: string;
-      sizeGB: number;
-      keep: { rel: string; sizeGB: number };
-      duplicates: Array<{ rel: string; sizeGB: number }>;
-    }>;
-  } | null>(null);
-  const [scanningDups, setScanningDups] = useState(false);
-  const [cleaningDups, setCleaningDups] = useState(false);
-  const [selectedDups, setSelectedDups] = useState<string[]>([]);
+  const hardware = useStudioStore((s) => s.hardware);
   const [confirmExit, setConfirmExit] = useState(false);
   const [shuttingDown, setShuttingDown] = useState(false);
-  const [logsOpen, setLogsOpen] = useState(false);
-  const [logsData, setLogsData] = useState<{ logsDir: string; comfyLog: string; studioLog: string } | null>(null);
-  const [loadingLogs, setLoadingLogs] = useState(false);
-  const refreshHardware = useStudioStore((s) => s.refreshHardware);
 
-  const handleLoadLogs = async () => {
-    setLogsOpen(true);
-    setLoadingLogs(true);
-    try {
-      const res = await api.getSystemLogs();
-      setLogsData(res);
-    } catch (err) {
-      pushToast((err as Error).message, 'error');
-    } finally {
-      setLoadingLogs(false);
-    }
-  };
+  useEffect(() => {
+    if (!open) return;
+    savePrefs({ lastSection: section });
+  }, [open, section]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, setOpen]);
+
+  if (!open) return null;
 
   const handleSafeShutdown = async () => {
     if (!confirmExit) {
@@ -70,7 +74,11 @@ export const HardwareWorkflowModal: React.FC = () => {
       await api.shutdownStudio();
       pushToast('已安全关闭 ComfyUI 与工作台后台并释放全部显存，可直接关闭窗口', 'success');
       setTimeout(() => {
-        try { window.close(); } catch {}
+        try {
+          window.close();
+        } catch {
+          /* 忽略 */
+        }
       }, 900);
     } catch (err) {
       pushToast((err as Error).message, 'error');
@@ -79,420 +87,101 @@ export const HardwareWorkflowModal: React.FC = () => {
     }
   };
 
-  const handleScanDuplicates = async () => {
-    setScanningDups(true);
-    try {
-      const r = await api.getDuplicateModels();
-      setDupAudit(r);
-      setSelectedDups(r.groups.flatMap((g) => g.duplicates.map((d) => d.rel)));
-      pushToast(
-        r.groups.length > 0
-          ? `检测到 ${r.groups.length} 组 SHA-256 完全一致的重复权重，可安全释放 ${r.totalReclaimableGB} GB`
-          : '模型目录非常干净，未发现重复权重',
-        'info'
-      );
-    } catch (err) {
-      pushToast((err as Error).message, 'error');
-    } finally {
-      setScanningDups(false);
-    }
-  };
-
-  const handleCleanSelectedDuplicates = async () => {
-    if (!selectedDups.length) return;
-    setCleaningDups(true);
-    try {
-      const r = await api.cleanDuplicateModels(selectedDups);
-      pushToast(`已安全清理 ${r.deleted.length} 个重复副本，释放 ${r.freedGB} GB 磁盘空间`, 'success');
-      await handleScanDuplicates();
-      await refreshHardware();
-    } catch (err) {
-      pushToast((err as Error).message, 'error');
-    } finally {
-      setCleaningDups(false);
-    }
-  };
-
-  useEffect(() => {
-    if (!open) return;
-    api.getWorkflows().then((r) => setWorkflows(r.workflows || [])).catch(() => {});
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, setOpen]);
-
-  if (!open) return null;
-
-  const handleStartComfy = async () => {
-    setStarting(true);
-    try {
-      const r = await api.startComfy();
-      await refreshComfy();
-      pushToast(r.alreadyRunning ? `已连接本地 ComfyUI (${r.baseUrl})` : `本地 ComfyUI v0.45.0 已启动 (${r.baseUrl})`, 'success');
-    } catch (err) {
-      pushToast((err as Error).message, 'error');
-    } finally {
-      setStarting(false);
-    }
-  };
-
-  const handleValidateAll = async () => {
-    setValidating(true);
-    try {
-      const r = await api.validateWorkflows();
-      const map: Record<string, { missingNodes: string[] }> = {};
-      r.reports.forEach((rep) => {
-        map[rep.filename] = { missingNodes: rep.missingNodes };
-      });
-      setValidation(map);
-      pushToast(r.connected ? `已完成 ${r.reports.length} 套 ComfyUI 工作流节点在线校验` : 'ComfyUI 未运行，仅完成本地结构检查', r.connected ? 'success' : 'info');
-    } catch (err) {
-      pushToast((err as Error).message, 'error');
-    } finally {
-      setValidating(false);
-    }
-  };
+  const meta = SECTIONS.find((s) => s.id === section) || SECTIONS[0];
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6 backdrop-blur-sm"
-      onMouseDown={() => setOpen(false)}
-    >
+    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/72 p-5 backdrop-blur-sm" onMouseDown={() => setOpen(false)}>
       <div
-        className="flex max-h-[84vh] w-full max-w-[820px] flex-col rounded-[20px] libtv-glass overflow-hidden"
+        data-i18n="true"
+        className="flex h-[86vh] w-full max-w-[1060px] overflow-hidden rounded-[22px] libtv-glass shadow-[0_32px_90px_rgba(0,0,0,0.7)]"
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
-          <div className="flex items-center gap-2.5">
-            <Cpu className="h-4 w-4 text-sky-400" />
-            <span className="text-[14px] font-medium text-white">设置 · 本机硬件、引擎与模型检验</span>
+        {/* 左侧分区导航 */}
+        <div className="flex w-[186px] shrink-0 flex-col border-r border-white/[0.07] bg-black/25">
+          <div className="flex items-center gap-2 px-4 pb-2.5 pt-4">
+            <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-sky-500/15 text-sky-300">
+              <Settings className="h-4 w-4" />
+            </span>
+            <span className="text-[13px] font-medium text-white">设置</span>
           </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => (logsOpen ? setLogsOpen(false) : handleLoadLogs())}
-              className="flex items-center gap-1 rounded-lg border border-white/[0.1] bg-white/[0.05] px-2.5 py-1 text-[11.5px] text-zinc-300 hover:bg-white/[0.1] hover:text-white"
-              title="查看静默后台运行的 ComfyUI 与工作台日志"
-            >
-              <Terminal className="h-3.5 w-3.5 text-sky-400" />
-              <span>{logsOpen ? '收起日志' : '运行日志'}</span>
-            </button>
+          <div className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-2">
+            {SECTIONS.map((s) => {
+              const on = s.id === section;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => setSection(s.id)}
+                  className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-[7px] text-left text-[12px] transition-colors ${
+                    on ? 'bg-sky-500/15 text-sky-100' : 'text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100'
+                  }`}
+                >
+                  <s.Icon className={`h-3.5 w-3.5 shrink-0 ${on ? 'text-sky-300' : 'text-zinc-500'}`} />
+                  <span className="truncate">{s.label}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="border-t border-white/[0.06] p-2.5">
+            <div className="mb-2 flex items-center gap-1.5 rounded-lg bg-white/[0.03] px-2 py-1.5 text-[10px] text-zinc-500">
+              <Cpu className="h-3 w-3 shrink-0 text-emerald-400" />
+              <span className="truncate">
+                {hardware?.gpu.name
+                  ? `${hardware.gpu.name.replace(/NVIDIA\s+/i, '').slice(0, 22)} · ${(hardware.gpu.vramTotalMB / 1024).toFixed(0)}G`
+                  : '检测硬件…'}
+              </span>
+            </div>
             <button
               type="button"
               disabled={shuttingDown}
               onClick={handleSafeShutdown}
-              className={`flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+              className={`flex w-full items-center justify-center gap-1.5 rounded-xl border px-2 py-1.5 text-[10.5px] font-medium transition-colors ${
                 confirmExit
                   ? 'border-rose-400/60 bg-rose-500/25 text-rose-100 hover:bg-rose-500/35'
-                  : 'border-rose-500/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20'
+                  : 'border-rose-500/25 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20'
               }`}
-              title="安全停止 ComfyUI (8189)、本地 Qwen2.5-VL 及工作台后端 (3090)，彻底释放 GPU 显存"
+              title="安全停止 ComfyUI 与工作台后端，彻底释放 GPU 显存"
             >
-              {shuttingDown ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Power className="h-3.5 w-3.5" />}
-              <span>{shuttingDown ? '正在释放退出…' : confirmExit ? '再次点击确认彻底退出' : '安全退出并释放显存'}</span>
-            </button>
-            <button type="button" onClick={() => setOpen(false)} className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/[0.08] hover:text-white">
-              <X className="h-4 w-4" />
+              {shuttingDown ? <Loader2 className="h-3 w-3 animate-spin" /> : <Power className="h-3 w-3" />}
+              {shuttingDown ? '释放中…' : confirmExit ? '再次点击确认退出' : '安全退出'}
             </button>
           </div>
         </div>
 
-        <div className="flex items-center gap-1 border-b border-white/[0.07] px-5">
-          {([['engine', '引擎与工作流'], ['llm', '大语言模型'], ['check', '本机检验与推荐']] as const).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setTab(key)}
-              className={`-mb-px border-b-2 px-3 py-2 text-[12px] transition-colors ${
-                tab === key ? 'border-sky-400 text-white' : 'border-transparent text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-          <a
-            href="/system-check.html"
-            target="_blank"
-            rel="noreferrer"
-            className="ml-auto text-[10.5px] text-zinc-500 hover:text-sky-300"
-          >
-            独立检验页 ↗
-          </a>
-        </div>
-
-        <div className="flex-1 space-y-5 overflow-y-auto p-5 text-[12.5px]">
-          {tab === 'check' ? (
-            <RecommendPanel />
-          ) : tab === 'llm' ? (
-            <LLMConfigPanel />
-          ) : (
-          <>
-          {logsOpen && (
-            <div className="rounded-2xl border border-sky-500/25 bg-[#121318] p-3.5">
-              <div className="mb-2 flex items-center justify-between">
-                <div className="flex items-center gap-1.5 text-[12px] font-medium text-sky-200">
-                  <Terminal className="h-3.5 w-3.5 text-sky-400" />
-                  <span>静默后台运行日志</span>
-                  {logsData?.logsDir && <span className="text-[10.5px] font-normal text-zinc-500">({logsData.logsDir})</span>}
-                </div>
-                <button
-                  type="button"
-                  onClick={handleLoadLogs}
-                  disabled={loadingLogs}
-                  className="flex items-center gap-1 rounded-lg bg-white/[0.06] px-2 py-0.5 text-[11px] text-zinc-300 hover:bg-white/[0.12]"
-                >
-                  <RefreshCw className={`h-3 w-3 ${loadingLogs ? 'animate-spin' : ''}`} /> 刷新
-                </button>
+        {/* 右侧内容 */}
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className="flex items-start justify-between gap-3 border-b border-white/[0.07] px-5 py-3.5">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-[13.5px] font-medium text-white">
+                <meta.Icon className="h-4 w-4 text-sky-400" />
+                {meta.label}
               </div>
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <div className="mb-1 text-[10.5px] text-zinc-400">ComfyUI (8189) 日志</div>
-                  <pre className="max-h-40 overflow-auto rounded-xl bg-black/50 p-2.5 font-mono text-[10.5px] leading-relaxed text-zinc-300 whitespace-pre-wrap">
-                    {logsData?.comfyLog || '（暂无静默日志文件，使用桌面图标启动后将自动记录）'}
-                  </pre>
-                </div>
-                <div>
-                  <div className="mb-1 text-[10.5px] text-zinc-400">Studio 后端 (3090) 日志</div>
-                  <pre className="max-h-40 overflow-auto rounded-xl bg-black/50 p-2.5 font-mono text-[10.5px] leading-relaxed text-zinc-300 whitespace-pre-wrap">
-                    {logsData?.studioLog || '（暂无静默日志文件，使用桌面图标启动后将自动记录）'}
-                  </pre>
-                </div>
-              </div>
+              <div className="mt-0.5 text-[10.5px] text-zinc-500">{meta.desc}</div>
             </div>
-          )}
-          {/* Hardware + ComfyUI Live Status */}
-          <div className="grid grid-cols-3 gap-3">
-            <div className="rounded-2xl border border-white/[0.07] bg-[#18181A] p-3.5">
-              <div className="text-[11px] text-zinc-500">GPU & 显存</div>
-              <div className="mt-1 text-[13px] font-semibold text-white">{hardware?.gpu.name || '检测本机 GPU 中…'}</div>
-              <div className="mt-1 text-[11.5px] text-sky-300">
-                {hardware ? `${(hardware.gpu.vramTotalMB / 1024).toFixed(1)} GB VRAM · 可用 ${(hardware.gpu.vramFreeMB / 1024).toFixed(1)} GB` : '检测中…'}
-              </div>
-              <div className="mt-0.5 text-[10.5px] text-zinc-500">
-                CUDA sm_{hardware?.gpu.computeCap || '-'} · Driver {hardware?.gpu.driver || '-'}
-              </div>
-            </div>
-
-            <div className="rounded-2xl border border-white/[0.07] bg-[#18181A] p-3.5">
-              <div className="text-[11px] text-zinc-500">CPU & 内存 (Offload 缓冲)</div>
-              <div className="mt-1 truncate text-[13px] font-semibold text-white">
-                {hardware?.cpu.model
-                  ? `${hardware.cpu.model.replace(/\s+\d+-Core Processor/i, '').trim()} (${hardware.cpu.threads}T)`
-                  : '检测本机 CPU 中…'}
-              </div>
-              <div className="mt-1 text-[11.5px] text-emerald-300">
-                {hardware ? `${hardware.ram.totalGB} GB RAM · 可用 ${hardware.ram.freeGB} GB` : '检测中…'}
-              </div>
-              <div className="mt-0.5 text-[10.5px] text-zinc-400">{hardware?.tier || '正在识别硬件档位…'}</div>
-            </div>
-
-            <div className="flex flex-col justify-between rounded-2xl border border-white/[0.07] bg-[#18181A] p-3.5">
-              <div>
-                <div className="text-[11px] text-zinc-500">本地 ComfyUI 引擎</div>
-                <div className="mt-1 flex items-center gap-1.5 text-[13px] font-semibold text-white">
-                  <span className={`h-2 w-2 shrink-0 rounded-full ${comfy.connected ? 'bg-emerald-400' : 'bg-amber-400'}`} />
-                  <span className="truncate">
-                    {comfy.connected ? `已连接 (${comfy.baseUrl.replace(/^https?:\/\//, '')})` : '未启动'}
-                  </span>
-                </div>
-              </div>
-              <div className="mt-2 flex items-center gap-1.5">
-                {!comfy.connected ? (
-                  <button
-                    type="button"
-                    disabled={starting}
-                    onClick={handleStartComfy}
-                    className="flex items-center gap-1 rounded-lg bg-sky-500/20 px-2.5 py-1 text-[11px] font-medium text-sky-300 hover:bg-sky-500/35"
-                  >
-                    {starting ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />} 启动 ComfyUI
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await api.freeVram(true);
-                      pushToast('已向 ComfyUI 发送显存清理指令 (/free)', 'success');
-                    }}
-                    className="flex items-center gap-1 rounded-lg bg-white/[0.07] px-2.5 py-1 text-[11px] text-zinc-200 hover:bg-white/[0.14]"
-                  >
-                    <Trash2 className="h-3 w-3" /> 释放显存
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => refreshComfy()}
-                  className="rounded-lg bg-white/[0.06] p-1.5 text-zinc-400 hover:text-white"
-                  title="重新探测"
-                >
-                  <RefreshCw className="h-3 w-3" />
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Native ComfyUI JSON Workflow Suite */}
-          <div>
-            <div className="mb-2.5 flex items-center justify-between">
-              <div>
-                <div className="text-[13px] font-medium text-white">标准化原生 ComfyUI JSON 工作流套件（可直接拖入原生 ComfyUI）</div>
-                <div className="text-[11px] text-zinc-400">覆盖 H3 T2V / I2V / FLF2V / Ref2VA / 32kHz / 3D超分 / H3 Image / MOSS Image / SeedVR2 / Kandinsky SR 2.0 / Fun ControlNet</div>
-              </div>
-              <button
-                type="button"
-                disabled={validating}
-                onClick={handleValidateAll}
-                className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-sky-400/35 bg-sky-500/15 px-3 py-1.5 text-[11.5px] text-sky-300 hover:bg-sky-500/25"
+            <div className="flex shrink-0 items-center gap-1.5">
+              <a
+                href="/system-check.html"
+                target="_blank"
+                rel="noreferrer"
+                className="rounded-lg px-2 py-1 text-[10.5px] text-zinc-500 hover:text-sky-300"
               >
-                {validating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
-                全量节点在线校验
+                独立检验页 ↗
+              </a>
+              <button type="button" onClick={() => setOpen(false)} className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/[0.08] hover:text-white">
+                <X className="h-4 w-4" />
               </button>
             </div>
-
-            <div className="grid grid-cols-2 gap-2.5">
-              {workflows.map((wf) => {
-                const v = validation[wf.filename];
-                const ok = v && v.missingNodes.length === 0;
-                return (
-                  <div
-                    key={wf.filename}
-                    className="flex items-center justify-between rounded-xl border border-white/[0.07] bg-[#18181A] px-3.5 py-2.5"
-                  >
-                    <div className="min-w-0 pr-2">
-                      <div className="truncate text-[12px] font-medium text-zinc-100">{wf.filename}</div>
-                      <div className="mt-0.5 flex items-center gap-2 text-[10.5px] text-zinc-500">
-                        <span>{wf.nodeCount} 节点 · {wf.linkCount} 连线</span>
-                        {v && (
-                          ok ? (
-                            <span className="flex items-center gap-0.5 text-emerald-400">
-                              <CheckCircle2 className="h-3 w-3" /> 校验通过
-                            </span>
-                          ) : (
-                            <span className="flex items-center gap-0.5 text-amber-400">
-                              <AlertTriangle className="h-3 w-3" /> 缺: {v.missingNodes.join(', ')}
-                            </span>
-                          )
-                        )}
-                      </div>
-                    </div>
-                    <a
-                      href={`/api/workflows/${encodeURIComponent(wf.filename)}`}
-                      download={wf.filename}
-                      className="flex shrink-0 items-center gap-1 rounded-lg bg-white/[0.07] px-2.5 py-1.5 text-[11px] text-zinc-200 hover:bg-white/[0.15]"
-                    >
-                      <Download className="h-3 w-3" /> 导出
-                    </a>
-                  </div>
-                );
-              })}
-            </div>
           </div>
 
-          {/* Detected Local Weights Summary + Local VLM + Safe Duplicate Model Auditor */}
-          {hardware && (
-            <div className="space-y-3">
-              <div className="rounded-2xl border border-white/[0.07] bg-[#18181A] p-3.5">
-                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-[12px] font-medium text-zinc-200">
-                    本地 ComfyUI 统一权重库 & 本地多模态视觉大脑
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    {hardware.localVlm && (
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-[10.5px] border ${
-                          hardware.localVlm.downloaded
-                            ? 'border-emerald-400/35 bg-emerald-500/15 text-emerald-200'
-                            : 'border-amber-400/35 bg-amber-500/15 text-amber-200'
-                        }`}
-                      >
-                        {hardware.localVlm.downloaded
-                          ? `Qwen2.5-VL-3B 已就绪${hardware.localVlm.loadedInVram ? ' (显存热态)' : ' (按需加载)'}`
-                          : 'Qwen2.5-VL-3B 下载中…'}
-                      </span>
-                    )}
-                    {hardware.localVlm?.loadedInVram && (
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await api.unloadVlm();
-                          await refreshHardware();
-                          pushToast('已卸载本地 Qwen2.5-VL 显存占用', 'success');
-                        }}
-                        className="rounded-lg bg-white/8 px-2 py-0.5 text-[10.5px] text-zinc-200 hover:bg-white/15"
-                      >
-                        释放视觉大脑显存
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      disabled={scanningDups}
-                      onClick={handleScanDuplicates}
-                      className="flex items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-500/12 px-2.5 py-1 text-[11px] text-amber-200 hover:bg-amber-500/22"
-                    >
-                      {scanningDups ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
-                      扫描重复模型释放空间
-                    </button>
-                  </div>
-                </div>
-                <div className="grid grid-cols-3 gap-2 text-[11px] text-zinc-400">
-                  <div>扩散与超分模型：{hardware.localModels.diffusion.length} 个（H3 / MOSS / SeedVR2 / Kandinsky SR）</div>
-                  <div>文本编码器：{hardware.localModels.textEncoders.length} 个（Qwen3-VL 32B / Qwen3.5-9B）</div>
-                  <div>LoRA & 潜空间超分：{hardware.localModels.loras.length} 个 LoRA · {hardware.localModels.latentUpscalers.length} 个 3D/VSR 超分</div>
-                </div>
-              </div>
-
-              {dupAudit && dupAudit.groups.length > 0 && (
-                <div className="rounded-2xl border border-amber-400/25 bg-amber-500/[0.05] p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="text-[12px] font-medium text-amber-200">
-                      发现 {dupAudit.groups.length} 组 SHA-256 完全相同的重复模型副本（可安全释放 {dupAudit.totalReclaimableGB} GB，保留标准主副本）
-                    </div>
-                    <button
-                      type="button"
-                      disabled={cleaningDups || selectedDups.length === 0}
-                      onClick={handleCleanSelectedDuplicates}
-                      className="flex items-center gap-1 rounded-lg bg-amber-400 px-3 py-1 text-[11px] font-semibold text-zinc-950 hover:bg-amber-300 disabled:opacity-45"
-                    >
-                      {cleaningDups ? <Loader2 className="h-3 w-3 animate-spin" /> : <Trash2 className="h-3 w-3" />}
-                      清理已勾选副本 ({selectedDups.length})
-                    </button>
-                  </div>
-                  <div className="max-h-[180px] space-y-1.5 overflow-y-auto pr-1 text-[11px]">
-                    {dupAudit.groups.map((g) => (
-                      <div key={g.fingerprint} className="rounded-xl border border-white/10 bg-black/35 px-3 py-2">
-                        <div className="flex items-center justify-between text-zinc-200">
-                          <span className="truncate font-medium">{g.basename}</span>
-                          <span className="shrink-0 font-mono text-amber-300">{g.sizeGB} GB</span>
-                        </div>
-                        <div className="mt-1 text-[10.5px] text-emerald-300/90">保留主本：{g.keep.rel}</div>
-                        {g.duplicates.map((d) => {
-                          const checked = selectedDups.includes(d.rel);
-                          return (
-                            <label key={d.rel} className="mt-1 flex cursor-pointer items-center gap-1.5 text-[10.5px] text-zinc-300">
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                onChange={(e) =>
-                                  setSelectedDups((prev) =>
-                                    e.target.checked ? [...prev, d.rel] : prev.filter((x) => x !== d.rel)
-                                  )
-                                }
-                                className="accent-amber-400"
-                              />
-                              <span className="truncate text-rose-300/90">冗余副本：{d.rel}</span>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-          </>
-          )}
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 text-[12px]">
+            {section === 'general' && <GeneralSection />}
+            {section === 'models' && <ModelsSection subtab={modelsSubTab} onSubtabChange={setModelsSubTab} />}
+            {section === 'agent' && <AgentSection />}
+            {section === 'canvas' && <CanvasSection />}
+            {section === 'cache' && <CacheSection />}
+            {section === 'notification' && <NotificationSection />}
+            {section === 'about' && <AboutSection />}
+          </div>
         </div>
       </div>
     </div>

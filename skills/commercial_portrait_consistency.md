@@ -1,6 +1,7 @@
 ---
 name: 商业大片与角色一致性 Skill
 description: 强化主角五官/服饰稳定性、棚拍级高定质感与多图参考 <Picture 1> 一致性防崩坏规则
+category: consistency
 targets: t2i, edit, t2v, i2v, flf2v, ref2va
 prompt_prefix: Ultra-sharp commercial campaign photography, studio softbox key light with crisp rim separation,
 prompt_suffix: strict facial identity and outfit continuity, natural hand anatomy, 8k micro-detail focus on eyes, clean uncluttered composition

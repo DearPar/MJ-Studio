@@ -1,6 +1,7 @@
 ---
 name: 电影格斗冲击帧 · Action Impact Frames
 description: 专为 MiniMax H3 20步原生高分实拍动作戏打造的正向三段式多机位编排 Skill：完全适配 CFG=1 无负面分支架构，强化真实步法位移、硬切运镜、角色面部与服化锚定及 32kHz 骨肉撞击拟音。
+category: style
 targets: [t2v, i2v, flf2v, ref2va]
 prompt_prefix: 35mm live-action wuxia martial arts cinema photography, sharp optical focus on faces, eyes, hair strands, and woven fabric texture, crisp directional moonlight and warm amber torchlight rim separation, authentic human anatomy and grounded momentum.
 prompt_suffix: Dynamic multi-shot choreography with continuous footwork, crisp forearm parries, body pivots, counter-strikes, and sharp contrasting editorial cuts from side tracking wide shot to tight handheld medium close-up.

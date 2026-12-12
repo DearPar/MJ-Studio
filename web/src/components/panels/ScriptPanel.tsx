@@ -1,9 +1,10 @@
 import React, { useRef, useState } from 'react';
 import { X, Sparkles, Wand2, Plus, Trash2, Loader2, Film, Users, FileUp, FileSpreadsheet, FileText, Download } from 'lucide-react';
-import type { CanvasNode, ScriptShot, VideoGenMode } from '../../types/canvas';
+import type { CanvasNode, ScriptAssets, ScriptShot, VideoGenMode } from '../../types/canvas';
 import { useStudioStore } from '../../store/studioStore';
 import { api } from '../../services/api';
 import { NewBadge } from '../NewBadge';
+import { PenLine, Clapperboard, Boxes } from 'lucide-react';
 
 interface Props {
   node: CanvasNode;
@@ -18,6 +19,11 @@ export const ScriptPanel: React.FC<Props> = ({ node, onClose }) => {
   const updateNode = useStudioStore((s) => s.updateNode);
   const characters = useStudioStore((s) => s.characters);
   const spawnStoryboardPipeline = useStudioStore((s) => s.spawnStoryboardPipeline);
+  const spawnAssetPipeline = useStudioStore((s) => s.spawnAssetPipeline);
+  const generateAssetImages = useStudioStore((s) => s.generateAssetImages);
+  const generateShotVideos = useStudioStore((s) => s.generateShotVideos);
+  const library = useStudioStore((s) => s.characters);
+  const refreshCharacters = useStudioStore((s) => s.refreshCharacters);
   const pushToast = useStudioStore((s) => s.pushToast);
 
   const isLegacy = node.kind === 'script_legacy';
@@ -28,6 +34,16 @@ export const ScriptPanel: React.FC<Props> = ({ node, onClose }) => {
   const [shotCount, setShotCount] = useState(scriptData.shotCount || 6);
   const [shots, setShots] = useState<ScriptShot[]>(scriptData.shots || []);
   const [breaking, setBreaking] = useState(false);
+  const [writing, setWriting] = useState(false);
+  const [styleHint, setStyleHint] = useState('');
+  const [assets, setAssets] = useState<ScriptAssets>(
+    scriptData.assets || { characters: [], scenes: [], props: [] }
+  );
+  const [assetChecked, setAssetChecked] = useState<Record<string, boolean>>({});
+  const [boardMode, setBoardMode] = useState<'llm' | 'rules' | ''>(scriptData.assets ? 'llm' : '');
+  const [generatingAssets, setGeneratingAssets] = useState(false);
+  const [generatingShots, setGeneratingShots] = useState(false);
+  const [linkMode, setLinkMode] = useState<'ref' | 'chain'>(scriptData.linkMode || 'ref');
   const [importingDoc, setImportingDoc] = useState(false);
   const [exportingFmt, setExportingFmt] = useState<null | 'xlsx' | 'docx' | 'pdf'>(null);
   const [importedBadge, setImportedBadge] = useState<string>('');
@@ -83,24 +99,156 @@ export const ScriptPanel: React.FC<Props> = ({ node, onClose }) => {
     }
   };
 
-  const syncData = (nextShots: ScriptShot[], nextStory = story, nextTarget = targetSec, nextCount = shotCount) => {
+  // 资产库索引：kind:name → 条目（旧数据无 kind 视为人物）
+  const libraryIndex = React.useMemo(() => {
+    const map = new Map<string, { imageUrl?: string }>();
+    for (const item of library || []) {
+      const kind = item.kind || 'character';
+      if (item.imageUrl) map.set(`${kind}:${item.name}`, { imageUrl: item.imageUrl });
+    }
+    return map;
+  }, [library]);
+
+  React.useEffect(() => {
+    refreshCharacters().catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /** 把清单里的资产与库对齐：同类别同名且库里有图 → 直接复用（省一次生成） */
+  const bindLibrary = (next: ScriptAssets): ScriptAssets => {
+    const bind = (kind: 'character' | 'scene' | 'prop') => (a: { name: string; prompt: string; imageUrl?: string }) => {
+      const hit = libraryIndex.get(`${kind}:${a.name}`);
+      return hit?.imageUrl ? { ...a, imageUrl: hit.imageUrl, fromLibrary: true } : a;
+    };
+    return {
+      characters: (next.characters || []).map(bind('character')),
+      scenes: (next.scenes || []).map(bind('scene')),
+      props: (next.props || []).map(bind('prop')),
+    };
+  };
+
+  // 库数据到达（或首次打开）时，把现有资产清单与库对齐一次——否则从旧数据打开的面板不会复用库图
+  React.useEffect(() => {
+    if (!assets) return;
+    const bound = bindLibrary(assets);
+    if (JSON.stringify(bound) !== JSON.stringify(assets)) {
+      setAssets(bound);
+      updateNode(node.id, {
+        scriptData: { ...scriptData, story, targetDurationSec: targetSec, shotCount, shots, assets: bound, linkMode },
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [libraryIndex]);
+
+  const syncData = (
+    nextShots: ScriptShot[],
+    nextStory = story,
+    nextTarget = targetSec,
+    nextCount = shotCount,
+    nextAssets?: ScriptAssets
+  ) => {
     setShots(nextShots);
+    const nextAssetData = nextAssets ? bindLibrary(nextAssets) : assets;
+    if (nextAssets) {
+      const bound = bindLibrary(nextAssets);
+      setAssets(bound);
+      const fresh: Record<string, boolean> = {};
+      for (const key of ['characters', 'scenes', 'props'] as const) {
+        bound[key].forEach((a) => {
+          fresh[`${key}:${a.name}`] = true;
+        });
+      }
+      setAssetChecked(fresh);
+    }
     updateNode(node.id, {
-      scriptData: { story: nextStory, targetDurationSec: nextTarget, shotCount: nextCount, shots: nextShots },
+      scriptData: {
+        story: nextStory,
+        targetDurationSec: nextTarget,
+        shotCount: nextCount,
+        shots: nextShots,
+        assets: nextAssetData,
+        linkMode,
+      },
     });
+  };
+
+  /** AI 写剧本：一句话梗概 → 结构化剧本 + 角色/场景/道具 */
+  const handleWriteScript = async () => {
+    setWriting(true);
+    try {
+      const res = await api.writeScript({
+        idea: story.trim(),
+        durationSec: targetSec,
+        styleHint: styleHint.trim(),
+      });
+      setStory(res.scriptText);
+      const nextAssets: ScriptAssets = {
+        characters: res.characters.map((c) => ({
+          name: c.name,
+          prompt: `电影定妆照，${c.role}，${c.look}，中性背景，柔和轮廓光，35mm，清晰五官与服装材质`,
+        })),
+        scenes: res.scenes.map((sc) => ({ name: sc.name, prompt: `场景空镜，${sc.look}，电影质感，写实光线` })),
+        props: res.props.map((p) => ({ name: p.name, prompt: `道具特写，${p.look}，中性背景，柔和光` })),
+      };
+      syncData(shots, res.scriptText, res.durationSec, shotCount, nextAssets);
+      setStyleHint(res.style || styleHint);
+      pushToast(`剧本《${res.title}》已生成：${res.beats.length} 场 · ${res.characters.length} 角色（${res.provider}）`, 'success');
+    } catch (err) {
+      pushToast((err as Error).message, 'error');
+    } finally {
+      setWriting(false);
+    }
+  };
+
+  /** 勾选过滤后的资产（未勾选的不铺到画布） */
+  const selectedAssets = (): ScriptAssets => {
+    const keep = (key: 'characters' | 'scenes' | 'props') =>
+      (assets[key] || []).filter((a) => assetChecked[`${key}:${a.name}`] !== false);
+    return { characters: keep('characters'), scenes: keep('scenes'), props: keep('props') };
   };
 
   const handleBreakdown = async () => {
     setBreaking(true);
     try {
-      const res = await api.breakdownScript({
-        story: story || '雨夜霓虹的赛博都市，信使林夏携带胶片记忆核心穿过高架与旧巷，在黎明前将真相交到档案修复师陈默手中。',
-        targetDurationSec: targetSec,
-        shotCount,
-      });
+      const res = await api.storyboardBreakdown({ story, targetDurationSec: targetSec, shotCount });
       const parsed = (res.shots || []) as unknown as ScriptShot[];
-      syncData(parsed, story || res.title, res.totalDurationSec, parsed.length);
-      pushToast(`已拆解 ${parsed.length} 个分镜（总时长 ${res.totalDurationSec}s · ${res.provider}）`, 'success');
+      const nextAssets: ScriptAssets = res.assets || { characters: [], scenes: [], props: [] };
+      syncData(parsed, story || res.title, res.totalDurationSec, parsed.length, nextAssets);
+      setBoardMode(res.mode);
+      const assetCount =
+        nextAssets.characters.length + nextAssets.scenes.length + nextAssets.props.length;
+      if (res.warning) pushToast(res.warning, 'info');
+      else
+        pushToast(
+          `已拆 ${parsed.length} 镜 · 资产 ${assetCount} 项（${res.mode === 'llm' ? '大模型' : '规则引擎'} · ${res.provider}）`,
+          'success'
+        );
+      setStory((prev) => (prev.trim() ? prev : res.title));
+
+      // 拆完直接铺画布：面板有表而画布空白是用户最容易误判为「没生效」的地方。
+      // 已铺过（该剧本节点有出边）则不再重复铺，避免越点节点越多。
+      const alreadySpawned = useStudioStore.getState().edges.some((e) => e.sourceId === node.id);
+      if (parsed.length && !alreadySpawned) {
+        const keepUnchecked = (key: 'characters' | 'scenes' | 'props') =>
+          (nextAssets[key] || []).filter((a) => assetChecked[`${key}:${a.name}`] !== false);
+        const picked = {
+          characters: keepUnchecked('characters'),
+          scenes: keepUnchecked('scenes'),
+          props: keepUnchecked('props'),
+        };
+        setTimeout(() => {
+          spawnAssetPipeline({
+            story: story || res.title,
+            shots: parsed,
+            assets: picked,
+            title: node.title,
+            originNodeId: node.id,
+            linkMode,
+          });
+        }, 350);
+      } else if (parsed.length) {
+        pushToast('剧本与资产已更新；画布节点保持不动，需要重铺请点「按资产铺画布」', 'info');
+      }
     } catch (err) {
       pushToast((err as Error).message, 'error');
     } finally {
@@ -133,11 +281,52 @@ export const ScriptPanel: React.FC<Props> = ({ node, onClose }) => {
 
   const handleSpawnCanvas = () => {
     if (!shots.length) {
-      pushToast('请先点击「自动拆解分镜」生成镜头表', 'info');
+      pushToast('请先点击「AI 拆解分镜」生成镜头表', 'info');
       return;
     }
-    spawnStoryboardPipeline(story, shots, node.id);
+    const picked = selectedAssets();
+    const hasAssets = picked.characters.length + picked.scenes.length + picked.props.length > 0;
+    if (hasAssets) {
+      spawnAssetPipeline({ story, shots, assets: picked, title: node.title, originNodeId: node.id, linkMode });
+    } else {
+      spawnStoryboardPipeline(story, shots, node.id);
+    }
     onClose();
+  };
+
+  /** 生成全部镜头：资产图还没出图时先提醒（chain 模式需要资产图先就绪） */
+  const handleGenerateShots = async () => {
+    if (generatingShots) return;
+    setGeneratingShots(true);
+    try {
+      let count = await generateShotVideos(node.id, linkMode);
+      if (!count) {
+        const picked = selectedAssets();
+        spawnAssetPipeline({ story, shots, assets: picked, title: node.title, originNodeId: node.id, linkMode });
+        await new Promise((r) => setTimeout(r, 400));
+        count = await generateShotVideos(node.id, linkMode);
+      }
+    } finally {
+      setGeneratingShots(false);
+    }
+  };
+
+  /** 一键生成全部资产图；画布上还没铺的话先自动铺一遍再提交 */
+  const handleGenerateAssets = async () => {
+    if (generatingAssets) return;
+    setGeneratingAssets(true);
+    try {
+      let count = await generateAssetImages(node.id);
+      if (!count) {
+        const picked = selectedAssets();
+        spawnAssetPipeline({ story, shots, assets: picked, title: node.title, originNodeId: node.id, linkMode });
+        await new Promise((r) => setTimeout(r, 400));
+        count = await generateAssetImages(node.id);
+      }
+      if (count) pushToast(`资产图已排队 ${count} 张，生成完自动回填到画布节点`, 'success');
+    } finally {
+      setGeneratingAssets(false);
+    }
   };
 
   return (
@@ -234,7 +423,36 @@ export const ScriptPanel: React.FC<Props> = ({ node, onClose }) => {
             {/* Story Input + Controls */}
             <div className="grid grid-cols-12 gap-3.5 rounded-2xl border border-white/[0.07] bg-[#171719] p-4">
               <div className="col-span-8">
-                <div className="mb-1.5 text-[11.5px] text-zinc-400">故事大纲 / 完整剧本输入</div>
+                <div className="mb-1.5 flex items-center gap-2">
+                  <span className="text-[11.5px] text-zinc-400">故事大纲 / 完整剧本输入</span>
+                  {boardMode && (
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[9.5px] ${
+                        boardMode === 'llm' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-300'
+                      }`}
+                    >
+                      {boardMode === 'llm' ? '大模型分镜' : '规则引擎兜底'}
+                    </span>
+                  )}
+                  <div className="ml-auto flex items-center gap-1.5">
+                    <input
+                      value={styleHint}
+                      onChange={(e) => setStyleHint(e.target.value)}
+                      placeholder="风格倾向（可选）"
+                      className="w-36 rounded-lg border border-white/[0.08] bg-black/30 px-2 py-1 text-[10.5px] text-zinc-200 placeholder-zinc-600 outline-none select-text focus:border-sky-400/50"
+                    />
+                    <button
+                      type="button"
+                      disabled={writing}
+                      onClick={handleWriteScript}
+                      title="用本地大模型把梗概扩写成完整短剧本，并抽出人物 / 场景 / 物品"
+                      className="flex items-center gap-1 rounded-lg border border-violet-400/40 bg-violet-500/15 px-2 py-1 text-[10.5px] font-medium text-violet-200 hover:bg-violet-500/25 disabled:opacity-50"
+                    >
+                      {writing ? <Loader2 className="h-3 w-3 animate-spin" /> : <PenLine className="h-3 w-3" />}
+                      {writing ? '写作中…' : 'AI 写剧本'}
+                    </button>
+                  </div>
+                </div>
                 <textarea
                   rows={3}
                   value={story}
@@ -291,7 +509,7 @@ export const ScriptPanel: React.FC<Props> = ({ node, onClose }) => {
                     className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-sky-500/20 border border-sky-400/40 py-2 text-[12.5px] font-medium text-sky-200 hover:bg-sky-500/30 hover:text-white"
                   >
                     {breaking ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-                    <span>AI 自动拆解分镜</span>
+                    <span>AI 拆解分镜 + 抽资产</span>
                   </button>
                   <button
                     type="button"
@@ -299,11 +517,107 @@ export const ScriptPanel: React.FC<Props> = ({ node, onClose }) => {
                     className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-zinc-100 py-2 text-[12.5px] font-semibold text-zinc-950 hover:bg-white"
                   >
                     <Wand2 className="h-4 w-4" />
-                    <span>一键批量建节点</span>
+                    <span>按资产铺画布</span>
                   </button>
                 </div>
               </div>
             </div>
+
+            {/* Asset List：角色 / 场景 / 道具（来自大模型分镜） */}
+            {assets.characters.length + assets.scenes.length + assets.props.length > 0 && (
+              <div className="rounded-2xl border border-white/[0.07] bg-[#171719] px-3.5 py-3">
+                <div className="mb-2 flex items-center justify-between">
+                  <div className="flex items-center gap-1.5 text-[12px] font-medium text-zinc-200">
+                    <Boxes className="h-3.5 w-3.5 text-violet-300" />
+                    资产清单（
+                    {assets.characters.length + assets.scenes.length + assets.props.length}）
+                    <span className="ml-1 text-[10px] font-normal text-zinc-500">
+                      人物定妆 / 场景空镜 / 物品特写，生成后作为每镜参考图
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1 text-[10px]">
+                    <button
+                      type="button"
+                      disabled={generatingAssets}
+                      onClick={handleGenerateAssets}
+                      title="把勾选的资产一次性提交生图（未铺画布会先自动铺）"
+                      className="mr-1 flex items-center gap-1 rounded-lg bg-emerald-500/20 px-2 py-0.5 text-[10px] font-medium text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-50"
+                    >
+                      {generatingAssets ? <Loader2 className="h-3 w-3 animate-spin" /> : <Wand2 className="h-3 w-3" />}
+                      {generatingAssets ? '提交中…' : '生成全部资产图'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next: Record<string, boolean> = {};
+                        (['characters', 'scenes', 'props'] as const).forEach((k) =>
+                          assets[k].forEach((a) => {
+                            next[`${k}:${a.name}`] = true;
+                          })
+                        );
+                        setAssetChecked(next);
+                      }}
+                      className="rounded px-1.5 py-0.5 text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200"
+                    >
+                      全选
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAssetChecked({})}
+                      className="rounded px-1.5 py-0.5 text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200"
+                    >
+                      全不选
+                    </button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {([
+                    { key: 'characters' as const, label: '人物资产', dot: 'bg-sky-400' },
+                    { key: 'scenes' as const, label: '场景资产', dot: 'bg-emerald-400' },
+                    { key: 'props' as const, label: '物品资产', dot: 'bg-amber-400' },
+                  ]).map((group) => (
+                    <div key={group.key} className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-2">
+                      <div className="mb-1.5 flex items-center gap-1.5 text-[10.5px] text-zinc-400">
+                        <span className={`h-1.5 w-1.5 rounded-full ${group.dot}`} />
+                        {group.label}（{assets[group.key].length}
+                        {assets[group.key].some((a) => a.fromLibrary)
+                          ? ` · 库 ${assets[group.key].filter((a) => a.fromLibrary).length}`
+                          : ''}
+                        ）
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {assets[group.key].length === 0 && (
+                          <span className="text-[10px] text-zinc-600">无</span>
+                        )}
+                        {assets[group.key].map((asset) => {
+                          const on = assetChecked[`${group.key}:${asset.name}`] !== false;
+                          return (
+                            <button
+                              key={`${group.key}:${asset.name}`}
+                              type="button"
+                              title={asset.prompt}
+                              onClick={() =>
+                                setAssetChecked((prev) => ({ ...prev, [`${group.key}:${asset.name}`]: !on }))
+                              }
+                              className={`rounded-full border px-2 py-0.5 text-[10px] transition-colors ${
+                                on
+                                  ? asset.fromLibrary
+                                    ? 'border-sky-400/55 bg-sky-500/15 text-sky-200'
+                                    : 'border-emerald-400/45 bg-emerald-500/12 text-emerald-200'
+                                  : 'border-white/[0.08] bg-white/[0.02] text-zinc-500 line-through'
+                              }`}
+                            >
+                              {asset.fromLibrary ? '📚 ' : ''}
+                              {asset.name}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Structured Storyboard Table */}
             <div className="flex flex-1 flex-col overflow-hidden rounded-2xl border border-white/[0.07] bg-[#161618]">
@@ -344,6 +658,37 @@ export const ScriptPanel: React.FC<Props> = ({ node, onClose }) => {
                   >
                     {exportingFmt === 'pdf' ? <Loader2 className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}
                     导出 PDF
+                  </button>
+                  <div className="mr-1 flex items-center gap-0.5 rounded-lg border border-white/[0.08] bg-white/[0.03] p-0.5 text-[10px]">
+                    {([
+                      { id: 'ref' as const, label: '参考图一致', tip: '每镜用角色/场景/道具图做参考（<Picture n>）' },
+                      { id: 'chain' as const, label: '首尾帧连续', tip: '上一镜末帧自动接下一镜首帧（FLF2V，串行渲染）' },
+                    ]).map((it) => (
+                      <button
+                        key={it.id}
+                        type="button"
+                        title={it.tip}
+                        onClick={() => {
+                          setLinkMode(it.id);
+                          updateNode(node.id, { scriptData: { ...scriptData, story, targetDurationSec: targetSec, shotCount, shots, assets, linkMode: it.id } });
+                        }}
+                        className={`rounded-md px-1.5 py-0.5 transition-colors ${
+                          linkMode === it.id ? 'bg-sky-500/25 text-sky-200' : 'text-zinc-500 hover:text-zinc-300'
+                        }`}
+                      >
+                        {it.label}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={generatingShots}
+                    onClick={handleGenerateShots}
+                    title="按当前衔接方式提交全部镜头渲染（首尾帧连续会串行排队）"
+                    className="flex items-center gap-1 rounded-lg bg-violet-500/20 px-2.5 py-1 text-[11px] font-medium text-violet-200 hover:bg-violet-500/30 disabled:opacity-50"
+                  >
+                    {generatingShots ? <Loader2 className="h-3 w-3 animate-spin" /> : <Clapperboard className="h-3 w-3" />}
+                    {generatingShots ? '提交中…' : '生成全部镜头'}
                   </button>
                   <button
                     type="button"

@@ -11,6 +11,8 @@ import { promisify } from 'node:util';
 import { chatComplete } from './llmClient.js';
 import { localVlm } from './localVlmService.js';
 import { STUDIO_CONFIG } from './config.js';
+import { getAgentRole } from './agents.js';
+import { orchestrateAgent } from './agentOrchestrator.js';
 
 const execFileAsync = promisify(execFile);
 const PYTHON_EXE = STUDIO_CONFIG.pythonExe;
@@ -122,6 +124,152 @@ export async function testLlmConnection(llmConfig) {
   };
 }
 
+/** 从模型输出里抠出第一个完整 JSON 对象（容忍前后多余文字或代码块） */
+function extractJsonObject(text) {
+  const s = String(text || '');
+  const start = s.indexOf('{');
+  if (start < 0) return '';
+  let depth = 0;
+  let inStr = false;
+  let esc = false;
+  for (let i = start; i < s.length; i += 1) {
+    const ch = s[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') inStr = true;
+    else if (ch === '{') depth += 1;
+    else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) return s.slice(start, i + 1);
+    }
+  }
+  return '';
+}
+
+const clampShotSec = (value, fallback) => {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(3, Math.min(15, Math.round(n)));
+};
+
+/**
+ * 用大模型做真实拆解：镜头的画面/声音、以及从故事里抽出的角色/场景/道具资产。
+ * 之前这里是纯规则模板，角色写死成「林夏 / 陈默」，所以资产永远是默认的。
+ */
+async function planShotsWithLLM({ story, resolvedCount, perShotSec, llmConfig }) {
+  const base = String(llmConfig?.baseUrl || '');
+  const keyOk = Boolean(llmConfig?.apiKey) || /127\.0\.0\.1|localhost/.test(base);
+  if (!llmConfig?.enabled || !base || !llmConfig?.model || !keyOk) return null;
+  if (process.env.STUDIO_AGENT_MODE === 'rules') return null;
+
+  const system = [
+    '你是电影分镜导演兼美术指导。把用户的故事拆成分镜，并从故事里抽取可复用的角色/场景/道具资产。',
+    '严格只输出一个 JSON 对象，不要解释，不要 markdown 代码块。',
+    'schema:',
+    '{"title":"片名(≤14字)",',
+    ' "assets":{"characters":[{"name":"角色本名","prompt":"生成该角色定妆图的中文提示词，含年龄/外貌/服装/气质"}],',
+    '           "scenes":[{"name":"场景名","prompt":"生成场景图的中文提示词"}],',
+    '           "props":[{"name":"道具名","prompt":"生成道具图的中文提示词"}]},',
+    ' "shots":[{"arc":"叙事功能","scale":"景别","camera":"运镜","duration":8,',
+    '           "characters":["角色名"],"scene":"场景名","props":["道具名"],',
+    '           "visual":"这一镜画面内容，可直接交给视频模型","audio":"环境音/台词/配乐"}]}',
+    '要求：',
+    `- 镜头必须正好 ${resolvedCount} 个，每镜时长约 ${perShotSec} 秒。`,
+    '- assets 必须从故事里真实抽取，不要照搬示例，也不要出现与故事无关的人名。',
+    '- 每个角色/场景/道具都必须在至少一个镜头里被用到；没有的道具就留空数组。',
+    '- characters.name 用故事里的本名，不要加「· 职业」这类后缀。',
+    '- 全部使用中文。',
+  ].join('\n');
+
+  const user = `故事/剧本：\n${story}\n\n镜头数：${resolvedCount}，单镜时长约 ${perShotSec} 秒。`;
+
+  try {
+    const res = await chatComplete(llmConfig, {
+      system,
+      user,
+      maxTokens: 6000,
+      temperature: 0.4,
+      timeoutMs: 240000,
+    });
+    const json = extractJsonObject(res?.text);
+    if (!json) return null;
+    const plan = JSON.parse(json);
+    if (!Array.isArray(plan?.shots) || plan.shots.length === 0) return null;
+    return plan;
+  } catch {
+    return null;
+  }
+}
+
+/** 把 LLM 计划落成与规则引擎一致的镜头结构（含 MiniMax H3 三段式提示词） */
+function buildFromPlan(plan, { resolvedCount, perShotSec }) {
+  const norm = (arr, limit = 8) =>
+    (Array.isArray(arr) ? arr : [])
+      .map((a) => ({ name: String(a?.name || '').trim(), prompt: String(a?.prompt || '').trim() }))
+      .filter((a) => a.name)
+      .slice(0, limit);
+
+  const assets = {
+    characters: norm(plan?.assets?.characters),
+    scenes: norm(plan?.assets?.scenes, 6),
+    props: norm(plan?.assets?.props),
+  };
+
+  const fallbackChar = assets.characters[0]?.name || '主角';
+  const shots = (plan.shots || []).slice(0, resolvedCount).map((s, i) => {
+    const scale = String(s?.scale || SHOT_SCALES[i % SHOT_SCALES.length]);
+    const camera = String(s?.camera || CAMERA_MOVES[i % CAMERA_MOVES.length]);
+    const duration = clampShotSec(s?.duration, perShotSec);
+    const chars = (Array.isArray(s?.characters) ? s.characters : [])
+      .map((x) => String(x || '').trim())
+      .filter(Boolean);
+    const lead = chars[0] || fallbackChar;
+    const visual = String(s?.visual || '').trim() || '画面待补充';
+    const audio = String(s?.audio || '').trim() || '自然空间环境音，情绪随镜头递进';
+
+    const cutAt = Math.max(1.5, Number((duration * 0.48).toFixed(1)));
+    const cutTs = `00:${String(Math.floor(cutAt)).padStart(2, '0')}.${String(Math.round((cutAt - Math.floor(cutAt)) * 1000)).padStart(3, '0')}`;
+    const h3Prompt = [
+      'integrated_multimodal_description:',
+      `[Shot 1] 35mm live-action cinema photography, natural volumetric lighting, ${scale}, ${camera}. ${visual}. Maintain the exact facial features, hairstyle, and wardrobe of <Picture 1> (${lead}) with clear optical focus.`,
+      `[Shot 2] At ${cutTs}, the camera cuts to a closer angle capturing expressive eyes, natural movement, and crisp tactile detail.`,
+      `overall_soundscape: ${audio}.`,
+      'non_diegetic_music: Subtle atmospheric cinematic score matching the scene mood.',
+    ].join('\n');
+
+    return {
+      id: `shot-${i + 1}`,
+      shotNumber: i + 1,
+      arc: String(s?.arc || '叙事推进'),
+      scale,
+      camera,
+      duration,
+      character: chars.join(' / ') || lead,
+      characters: chars.length ? chars : [lead],
+      scene: String(s?.scene || ''),
+      props: (Array.isArray(s?.props) ? s.props : []).map((x) => String(x || '').trim()).filter(Boolean),
+      recommendedMode: i === 0 ? 'ref2va' : i % 2 === 1 ? 'flf2v' : 'ref2va',
+      visual,
+      dialogueAudio: audio,
+      h3Prompt,
+    };
+  });
+
+  return {
+    title: String(plan?.title || '未命名短片').slice(0, 16),
+    totalDurationSec: shots.reduce((acc, s) => acc + s.duration, 0),
+    shotCount: shots.length,
+    provider: '大模型拆解',
+    mode: 'llm',
+    shots,
+    assets,
+  };
+}
+
 export async function breakdownScript({ story = '', targetDurationSec = 60, shotCount, characters = [], llmConfig = null, activeSkills = [] }) {
   const rawInput = story.trim() || '雨夜霓虹下的赛博都市，信使林夏携带最后一枚胶片记忆核心穿过旧城区，在黎明前将真相交到档案修复师陈默手中。';
   // Strip command prefixes like "帮我写一个1分钟..." to extract the pure creative theme
@@ -132,6 +280,10 @@ export async function breakdownScript({ story = '', targetDurationSec = 60, shot
 
   const resolvedCount = Math.max(3, Math.min(24, Number(shotCount) || Math.round(Number(targetDurationSec || 60) / 5)));
   const perShotSec = Math.max(5, Math.min(15, Math.round(Number(targetDurationSec || resolvedCount * 5) / resolvedCount)));
+
+  // 优先让大模型做真实拆解：镜头内容按故事走，资产也从故事里抽；失败才退回下面的规则模板
+  const llmPlan = await planShotsWithLLM({ story: rawInput, resolvedCount, perShotSec, llmConfig });
+  if (llmPlan) return buildFromPlan(llmPlan, { resolvedCount, perShotSec });
 
   const isGuofeng = /古风|仙侠|水墨|江湖|剑|武侠|长安|东方/i.test(rawInput);
   const isScifi = /科幻|太空|星际|飞船|火星|机甲/i.test(rawInput);
@@ -173,9 +325,8 @@ export async function breakdownScript({ story = '', targetDurationSec = 60, shot
     ? rawInput.split(/[\n。！？!?]+/).map((s) => s.trim()).filter((s) => s.length >= 10 && !/^帮我|^请帮/.test(s))
     : [];
 
-  const charNames = characters.length
-    ? characters.map((c) => c.name)
-    : ['林夏 · 赛博信使', '陈默 · 档案修复师'];
+  const charFullNames = characters.length ? characters.map((c) => String(c.name || '').trim()).filter(Boolean) : ['林夏', '陈默'];
+  const charNames = charFullNames.map((n) => n.split(' · ')[0].trim()).filter(Boolean);
 
   const arcLabels = ['开场定调', '人物登场', '道具特写', '雨巷推进', '密室揭示', '情绪对峙', '高潮转折', '黎明余韵'];
 
@@ -214,6 +365,9 @@ export async function breakdownScript({ story = '', targetDurationSec = 60, shot
       camera,
       duration: perShotSec,
       character: boundChar,
+      characters: [boundChar],
+      scene: '',
+      props: [],
       recommendedMode: mode,
       visual: visualPrompt,
       dialogueAudio: audioDesc,
@@ -225,12 +379,31 @@ export async function breakdownScript({ story = '', targetDurationSec = 60, shot
     title: `${theme.slice(0, 14)} · 长视频`,
     totalDurationSec: shots.reduce((acc, s) => acc + s.duration, 0),
     shotCount: shots.length,
-    provider: '本地电影分镜规则引擎 (支持 Ollama 自动接管)',
+    provider: '本地电影分镜规则引擎',
+    mode: 'rules',
+    warning: '当前用规则模板拆解（大模型不可用）。点「AI 拆解分镜」前请确认「模型」页里内置引擎已启动，否则资产只能是库里已有的角色。',
     shots,
+    // 规则模式也给出资产，避免前端拿到空清单只能回退到资产库默认角色
+    assets: {
+      characters: charFullNames.map((n) => ({
+        name: n.split(' · ')[0].trim(),
+        prompt: `电影级角色定妆照：${n.replace(/ · /g, '，')}。35mm 实拍质感，中性灰背景，柔和主光，清晰面部结构与服装材质。`,
+      })),
+      scenes: [],
+      props: [],
+    },
   };
 }
 
-export async function enhancePrompt({ prompt = '', kind = 'video', presets = {}, duration = 5, llmConfig = null, activeSkills = [] }) {
+export async function enhancePrompt({
+  prompt = '',
+  kind = 'video',
+  presets = {},
+  duration = 5,
+  llmConfig = null,
+  activeSkills = [],
+  agentDirective = '',
+}) {
   const base = prompt.trim() || '雨后黄昏的城市天台，主角回头望向霓虹天际线';
   const styleTags = Object.entries(presets || {})
     .filter(([, v]) => Boolean(v))
@@ -256,7 +429,9 @@ Keep all <Picture 1>, <Picture 2>, <Audio 1> tags intact if present. Reply ONLY 
 
   const llm = await callConfiguredLLM(
     llmConfig,
-    `${llmPrompt}${skillHints ? `\n\nApply these active Skill rules:\n${skillHints}` : ''}`,
+    `${llmPrompt}${skillHints ? `\n\nApply these active Skill rules:\n${skillHints}` : ''}${
+      agentDirective ? `\n\nRole directive (follow strictly):\n${agentDirective}` : ''
+    }`,
     `Target: ${kind} (${duration}s)${styleTags ? `, Style: ${styleTags}` : ''}\nIdea: ${base}`
   );
   if (llm?.text) {
@@ -480,21 +655,138 @@ print(json.dumps({'width': w, 'height': h, 'tone': tone, 'lighting': lighting, '
   };
 }
 
-export async function runCreationAgent({ message = '', canvasSummary = {}, llmConfig = null, activeSkills = [] }) {
+export async function runCreationAgent({ message = '', canvasSummary = {}, llmConfig = null, activeSkills = [], agentId = 'director', history = [] }) {
+  const role = getAgentRole(agentId);
+  const lead = role?.replyLead ? `${role.replyLead}\n\n` : '';
+  const agentDirective = role?.directive || '';
+
   const text = message.trim();
   if (!text) {
     return {
-      reply: '你好！告诉我你想拍什么题材的长视频或分镜，我可以直接为你撰写剧本、拆解镜头，并一键在画布上搭建完整的角色锚点 + MiniMax H3 视频 + 剪辑器流水线。',
+      reply: `【${role.name}】${role.tagline}。告诉我你想拍什么题材的长视频或分镜，我可以直接为你撰写剧本、拆解镜头，并一键在画布上搭建完整的角色锚点 + MiniMax H3 视频 + 剪辑器流水线。`,
       actions: [],
     };
   }
 
-  const wantsPipeline = /剧本|故事|长视频|短片|分镜|帮我做|生成.*片|电影|预告|广告|mv|剧情|搭建/i.test(text);
-  const wantsImage = /生图|图片|角色图|海报|定妆/i.test(text) && !wantsPipeline;
-  const wantsVideo = /视频|镜头|运镜/i.test(text) && !wantsPipeline;
-  const wantsAudio = /音频|配乐|音效|配音/i.test(text) && !wantsPipeline;
+  // ---- LLM 编排优先：由大模型决定「怎么答 + 要不要动手」，失败自动回落规则引擎 ----
+  const plan = await orchestrateAgent({
+    llmConfig,
+    role,
+    message: text,
+    history,
+    canvasSummary,
+    activeSkillNames: (activeSkills || []).map((s) => s.name),
+  }).catch(() => null);
+
+  if (plan) {
+    const actions = [];
+    for (const intent of plan.intents) {
+      if (intent.kind === 'node') {
+        actions.push({
+          type: 'spawn_node',
+          label: intent.label,
+          payload: { nodeType: intent.nodeType, prompt: intent.prompt },
+        });
+      } else if (intent.kind === 'text') {
+        actions.push({
+          type: 'spawn_text',
+          label: intent.label,
+          payload: { title: intent.title, content: intent.content },
+        });
+      } else if (intent.kind === 'update_node') {
+        actions.push({
+          type: 'update_node',
+          label: intent.label,
+          payload: { nodeId: intent.nodeId, prompt: intent.prompt },
+        });
+      } else if (intent.kind === 'update_nodes') {
+        actions.push({
+          type: 'update_nodes',
+          label: intent.label,
+          payload: { items: intent.items },
+        });
+      } else if (intent.kind === 'pipeline') {
+        const breakdown = await breakdownScript({
+          story: intent.story,
+          targetDurationSec: intent.durationSec,
+          shotCount: intent.shotCount,
+          llmConfig,
+          activeSkills,
+        });
+        actions.push({
+          type: 'spawn_pipeline',
+          label: intent.label,
+          payload: { story: intent.story, breakdown },
+        });
+      }
+    }
+    const names = (activeSkills || []).map((s) => s.name).join(' · ');
+    return {
+      reply: lead + plan.reply + (actions.length && names ? `\n\n✨ 已挂载：${names}` : ''),
+      actions,
+      provider: plan.provider,
+      mode: 'orchestrated',
+    };
+  }
+
+  // 「要出片」= 需要搭流水线；「要文字」= 只要剧本/文案落到画布文本节点。两者互斥，先判出片。
+  const wantsPipeline = /长视频|短片|分镜|成片|出片|搭建|流水线|铺画布|生成.{0,4}(片|视频)|做.{0,4}(视频|短片|电影)|电影|预告|广告|mv|一键/i.test(text);
+  const wantsDoc = !wantsPipeline && /剧本|故事|文案|台词|旁白|大纲|小说|脚本|分场|创意|设定|文本文|写一段|写个/i.test(text);
+  const wantsImage = /生图|图片|角色图|海报|定妆/i.test(text) && !wantsPipeline && !wantsDoc;
+  const wantsVideo = /视频|镜头|运镜/i.test(text) && !wantsPipeline && !wantsDoc;
+  const wantsAudio = /音频|配乐|音效|配音/i.test(text) && !wantsPipeline && !wantsDoc;
   const skillNames = (activeSkills || []).map((s) => s.name);
   const skillTagLine = skillNames.length ? `\n✨ 已挂载外部 Skill：${skillNames.join(' · ')}` : '';
+
+  // ---- 只要文字：直接写剧本并落到画布文本节点（不搭流水线，避免"说写了却没东西"）----
+  if (wantsDoc) {
+    let script = null;
+    let llmError = '';
+    try {
+      // 动态导入：storyboardEngine 静态依赖本模块，静态互相引用会成环
+      const { writeScriptLlm } = await import('./storyboardEngine.js');
+      script = await writeScriptLlm({ idea: text, durationSec: 60, llmConfig, activeSkills });
+    } catch (err) {
+      script = null;
+      llmError = String(err?.message || err || '');
+    }
+    const outline = script?.beats?.length
+      ? script.beats.map((b, i) => `${i + 1}. ${b.act}：${String(b.summary || '').slice(0, 48)}`).join('\n')
+      : '';
+    const content =
+      script?.scriptText
+        ? script.scriptText
+        : [
+            text,
+            '',
+            '————————————',
+            '【分场骨架 · 待扩写】',
+            '场一 · 建立：交代时空、主角当下的处境与想要的东西。',
+            '场二 · 升压：出现第一道阻拦，代价变高，主角仍要往前。',
+            '场三 · 转折：对手或同伴爆出另一层动机，主角的判断被推翻。',
+            '场四 · 收束：主角用行动（不是台词）给出答案，留一个可回味的画面。',
+            '',
+            `（本地大模型本次未产出内容${llmError ? `：${llmError.slice(0, 80)}` : ''}。多半是内置引擎还在加载模型，或「设置 → 模型」里没填 API Key；就绪后把这句话再发一次即可自动扩写成含分场与台词的完整剧本。）`,
+          ].join('\n');
+    return {
+      reply: [
+        `${lead}${script ? `剧本《${script.title}》已写好，正在放到画布上` : '本地大模型暂时没给出正文，已先把你的想法 + 分场骨架放到画布上'}：`,
+        outline || '',
+        script ? `风格：${script.style || '未指定'} · 目标时长 ${script.durationSec} 秒 · ${script.beats.length} 场` : '',
+        '画布上会出现一个文字节点，可直接改稿；想往下走就说「拆成分镜」或「按这个剧本铺流水线」。',
+        skillTagLine.trim(),
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      actions: [
+        {
+          type: 'spawn_text',
+          label: script ? `在画布生成剧本《${script.title}》文本节点` : '在画布生成剧本文本节点',
+          payload: { title: script ? `剧本 · ${script.title}` : '剧本草稿', content },
+        },
+      ],
+    };
+  }
 
   if (wantsPipeline) {
     const durationMatch = text.match(/(\d+)\s*(分钟|分|秒|s|min)/i);
@@ -506,7 +798,7 @@ export async function runCreationAgent({ message = '', canvasSummary = {}, llmCo
     const shotCount = Math.max(4, Math.min(8, Math.round(targetSec / 5)));
     const breakdown = await breakdownScript({ story: text, targetDurationSec: targetSec, shotCount, llmConfig, activeSkills });
     return {
-      reply: `已为你规划《${breakdown.title}》的完整长视频方案（共 ${breakdown.shotCount} 个连贯镜头，目标总时长约 ${breakdown.totalDurationSec} 秒，适配当前显卡显存预算与 544P+8步Turbo 队列渲染）。${skillTagLine}\n\n已准备一键搭建画布流水线：\n• 1 个「脚本 NEW」分镜主控节点\n• 1 个角色锚点「图片」节点（用于 Ref2VA 一致性锁定）\n• ${breakdown.shotCount} 个已连线的「MiniMax H3 视频」节点（支持首尾帧接力）\n• 1 个「剪辑器」多轨合成节点`,
+      reply: `${lead}已为你规划《${breakdown.title}》的完整长视频方案（共 ${breakdown.shotCount} 个连贯镜头，目标总时长约 ${breakdown.totalDurationSec} 秒，适配当前显卡显存预算与 544P+8步Turbo 队列渲染）。${skillTagLine}\n\n已准备一键搭建画布流水线：\n• 1 个「脚本 NEW」分镜主控节点\n• 1 个角色锚点「图片」节点（用于 Ref2VA 一致性锁定）\n• ${breakdown.shotCount} 个已连线的「MiniMax H3 视频」节点（支持首尾帧接力）\n• 1 个「剪辑器」多轨合成节点`,
       actions: [
         {
           type: 'spawn_pipeline',
@@ -518,9 +810,9 @@ export async function runCreationAgent({ message = '', canvasSummary = {}, llmCo
   }
 
   if (wantsImage) {
-    const { enhanced, provider } = await enhancePrompt({ prompt: text, kind: 'image', llmConfig, activeSkills });
+    const { enhanced, provider } = await enhancePrompt({ prompt: text, kind: 'image', llmConfig, activeSkills, agentDirective });
     return {
-      reply: `已为你提炼生图提示词（${provider}）：${skillTagLine}\n\n${enhanced}\n\n点击下方按钮可直接在画布创建图片节点并填入提示词。`,
+      reply: `${lead}已为你提炼生图提示词（${provider}）：${skillTagLine}\n\n${enhanced}\n\n点击下方按钮可直接在画布创建图片节点并填入提示词。`,
       actions: [
         { type: 'spawn_node', label: '在画布创建图片节点', payload: { nodeType: 'image', prompt: enhanced } },
       ],
@@ -528,9 +820,9 @@ export async function runCreationAgent({ message = '', canvasSummary = {}, llmCo
   }
 
   if (wantsVideo) {
-    const { enhanced, provider } = await enhancePrompt({ prompt: text, kind: 'video', duration: 5, llmConfig, activeSkills });
+    const { enhanced, provider } = await enhancePrompt({ prompt: text, kind: 'video', duration: 5, llmConfig, activeSkills, agentDirective });
     return {
-      reply: `已为你生成适配 MiniMax H3 的镜头与 32kHz 立体声音效提示词（${provider}）：${skillTagLine}\n\n${enhanced}`,
+      reply: `${lead}已为你生成适配 MiniMax H3 的镜头与 32kHz 立体声音效提示词（${provider}）：${skillTagLine}\n\n${enhanced}`,
       actions: [
         { type: 'spawn_node', label: '在画布创建 MiniMax H3 视频节点', payload: { nodeType: 'video', prompt: enhanced } },
       ],
@@ -539,16 +831,16 @@ export async function runCreationAgent({ message = '', canvasSummary = {}, llmCo
 
   if (wantsAudio) {
     return {
-      reply: '已准备音频处理节点：你可以从 MiniMax H3 生成的视频中一键提取 32kHz 原生立体声，或上传本地 BGM/旁白并做波形裁剪与电平调节。',
+      reply: `${lead}已准备音频处理节点：你可以从 MiniMax H3 生成的视频中一键提取 32kHz 原生立体声，或上传本地 BGM/旁白并做波形裁剪与电平调节。`,
       actions: [
         { type: 'spawn_node', label: '在画布创建音频节点', payload: { nodeType: 'audio' } },
       ],
     };
   }
 
-  const { enhanced, provider } = await enhancePrompt({ prompt: text, kind: 'video', duration: 5, llmConfig, activeSkills });
+  const { enhanced, provider } = await enhancePrompt({ prompt: text, kind: 'video', duration: 5, llmConfig, activeSkills, agentDirective });
   return {
-    reply: `收到你的创意构想（${provider}）！当前画布已有 ${canvasSummary.nodeCount || 0} 个节点。${skillTagLine}\n\n我为你整理了可直接用于 MiniMax H3 的镜头描述：\n${enhanced}\n\n你可以一键创建单个视频节点，或直接展开成多镜头长视频流水线。`,
+    reply: `${lead}收到你的创意构想（${provider}）！当前画布已有 ${canvasSummary.nodeCount || 0} 个节点。${skillTagLine}\n\n我为你整理了可直接用于 MiniMax H3 的镜头描述：\n${enhanced}\n\n你可以一键创建单个视频节点，或直接展开成多镜头长视频流水线。`,
     actions: [
       { type: 'spawn_node', label: '创建视频节点并填入提示词', payload: { nodeType: 'video', prompt: enhanced } },
       {

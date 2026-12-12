@@ -210,10 +210,48 @@ export class AssetStore {
     return this.db.project;
   }
 
-  saveProject(project) {
+  /**
+   * 保存项目。
+   * 传入 baseRevision 时做乐观锁校验：与当前版本不一致则抛 conflict，
+   * 避免"另一个标签页拿着旧状态把新数据覆盖掉"（本项目已发生两次）。
+   */
+  saveProject(project, opts = {}) {
+    const current = this.db.project || null;
+    const currentRev = Number(this.db.projectRevision || 0);
+    const baseRev = opts.baseRevision;
+    if (baseRev !== undefined && baseRev !== null && Number(baseRev) !== currentRev) {
+      const err = new Error('项目已被其他窗口更新');
+      err.code = 'PROJECT_CONFLICT';
+      err.current = current;
+      err.revision = currentRev;
+      throw err;
+    }
+    const nextRev = currentRev + 1;
     this.db.project = { ...project, updatedAt: new Date().toISOString() };
+    this.db.projectRevision = nextRev;
     this.save();
     return this.db.project;
+  }
+
+  getProjectRevision() {
+    return Number(this.db.projectRevision || 0);
+  }
+
+  getMcpConfig() {
+    return this.db.mcp || { enabled: false, transport: 'http', host: '127.0.0.1', port: 7300, note: '' };
+  }
+
+  saveMcpConfig(patch = {}) {
+    const cur = this.getMcpConfig();
+    const next = {
+      ...cur,
+      ...patch,
+      port: Number(patch.port ?? cur.port) || cur.port,
+      enabled: Boolean(patch.enabled ?? cur.enabled),
+    };
+    this.db.mcp = next;
+    this.save();
+    return next;
   }
 
   getLlmConfig() {

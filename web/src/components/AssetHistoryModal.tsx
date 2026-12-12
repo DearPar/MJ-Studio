@@ -242,6 +242,11 @@ export const AssetHistoryModal: React.FC = () => {
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
                       <span className="text-[13px] font-medium text-zinc-100">{c.name}</span>
+                      {c.kind && c.kind !== 'character' && (
+                        <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300">
+                          {c.kind === 'scene' ? '场景' : '道具'}
+                        </span>
+                      )}
                       <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] text-sky-300">{c.tag}</span>
                     </div>
                     <p className="mt-1 line-clamp-2 text-[11.5px] text-zinc-400">{c.description}</p>

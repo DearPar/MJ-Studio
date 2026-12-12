@@ -1,6 +1,7 @@
 ---
 name: 电影大师光影与镜头 Skill
 description: 为文生图/图生图/图生视频注入 35mm 变形宽银幕电影质感、体积光层次、真实胶片颗粒与自然运镜呼吸感
+category: style
 targets: t2i, edit, t2v, i2v, flf2v, ref2va, script
 prompt_prefix: Shot on 35mm anamorphic cinema lens, ARRI Alexa 65 color science,
 prompt_suffix: volumetric natural lighting, subtle film grain, rich shadow depth, realistic skin and fabric micro-texture, natural camera breathing, zero plastic CGI look

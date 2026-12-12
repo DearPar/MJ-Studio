@@ -77,6 +77,7 @@ export const EmptyCanvasGuide: React.FC<Props> = ({ onQuickCreate }) => {
 
   return (
     <div
+      data-i18n="true"
       className="pointer-events-none fixed inset-0 z-10 flex flex-col items-center justify-center px-6"
       onDoubleClick={(e) => e.stopPropagation()}
     >

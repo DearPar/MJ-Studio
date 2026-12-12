@@ -57,6 +57,7 @@ import { NewBadge } from './NewBadge';
 import { CustomWorkflowsDrawer } from './CustomWorkflowsDrawer';
 import { CloudComputeDrawer } from './CloudComputeDrawer';
 import { api } from '../services/api';
+import { groupSkills } from '../utils/skillGroups';
 
 interface Props {
   onTriggerUpload: () => void;
@@ -537,6 +538,7 @@ export const LeftSidebar: React.FC<Props> = ({ onTriggerUpload }) => {
       <header
         onMouseDown={(e) => e.stopPropagation()}
         onDoubleClick={(e) => e.stopPropagation()}
+        data-i18n="true"
         className="fixed left-0 right-0 top-0 z-[48] flex h-12 items-center justify-between border-b border-white/[0.06] bg-[#141416]/90 px-3 backdrop-blur-xl"
       >
         <div className="flex min-w-0 items-center gap-2">
@@ -750,6 +752,7 @@ export const LeftSidebar: React.FC<Props> = ({ onTriggerUpload }) => {
 
       {/* ===== Left Vertical 56px Icon Rail (exact match to user's video) ===== */}
       <aside
+        data-i18n="true"
         data-sidebar-rail="true"
         onMouseDown={(e) => e.stopPropagation()}
         onDoubleClick={(e) => e.stopPropagation()}
@@ -818,6 +821,7 @@ export const LeftSidebar: React.FC<Props> = ({ onTriggerUpload }) => {
           data-sidebar-drawer="true"
           onMouseDown={(e) => e.stopPropagation()}
           onDoubleClick={(e) => e.stopPropagation()}
+          data-i18n="true"
           className={`fixed bottom-4 left-[66px] top-[56px] z-[45] flex flex-col overflow-hidden rounded-[18px] border border-white/[0.09] bg-[#18181A]/96 shadow-[0_24px_64px_rgba(0,0,0,0.72)] backdrop-blur-2xl transition-all duration-200 ${
             activeSidebarTab === 'assets' && sidebarExpanded
               ? 'w-[660px]'
@@ -994,8 +998,15 @@ export const LeftSidebar: React.FC<Props> = ({ onTriggerUpload }) => {
                           />
                         </label>
                       </div>
-                      <div className="space-y-2">
-                        {promptSkills.map((ps) => (
+                      <div className="space-y-3">
+                        {groupSkills(promptSkills).map(({ meta, items }) => (
+                          <div key={meta.id} className="space-y-2">
+                            <div className="flex items-center gap-1.5 text-[10.5px]">
+                              <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${meta.dot}`} />
+                              <span className={`font-medium ${meta.text}`}>{meta.label}</span>
+                              <span className="text-[9.5px] text-zinc-500">{items.length}</span>
+                            </div>
+                            {items.map((ps) => (
                           <div key={ps.id} className="rounded-2xl border border-emerald-400/20 bg-emerald-500/[0.04] p-2.5">
                             <div className="flex items-center justify-between gap-1">
                               <span className="truncate text-[12px] font-medium text-zinc-100">{ps.name}</span>
@@ -1038,6 +1049,8 @@ export const LeftSidebar: React.FC<Props> = ({ onTriggerUpload }) => {
                                 ? `注入到「${selectedNode.title.slice(0, 8)}」`
                                 : '放置为画布 Skill 节点'}
                             </button>
+                          </div>
+                        ))}
                           </div>
                         ))}
                       </div>

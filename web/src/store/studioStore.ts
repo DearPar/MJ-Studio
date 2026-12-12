@@ -13,14 +13,27 @@ import type {
   NodeKind,
   PromptSkillItem,
   QueueJobItem,
+  ScriptAssets,
   ScriptShot,
   SkillTemplate,
 } from '../types/canvas';
-import { NODE_DEFAULTS } from '../data/presets';
+import { NODE_DEFAULTS, VIDEO_MODEL_PRESETS, IMAGE_MODEL_PRESETS } from '../data/presets';
 import { api } from '../services/api';
+
+/** 设置页七个分区（对齐 LibTV 的信息架构） */
+export type SettingsSection = 'general' | 'models' | 'agent' | 'canvas' | 'cache' | 'notification' | 'about';
+/** 「模型」分区内的二级页签 */
+export type SettingsModelsTab = 'llm' | 'engine' | 'hardware';
 
 let idSeq = 1;
 const uid = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${idSeq++}`;
+
+/** 预设自带的推荐步数：节点的 advanced.steps 默认 20 会把 turbo 预设拖成满血速度 */
+const presetSteps = (presetId?: string): number | undefined => {
+  if (!presetId) return undefined;
+  const all = [...VIDEO_MODEL_PRESETS, ...IMAGE_MODEL_PRESETS] as Array<{ id: string; steps?: number }>;
+  return all.find((p) => p.id === presetId)?.steps;
+};
 
 export type ToolMode = 'select' | 'connect';
 export type SidebarTab = null | 'nodes' | 'plaza' | 'assets' | 'add' | 'tools' | 'workflows' | 'cloud';
@@ -49,6 +62,8 @@ interface StudioState {
   historyPast: HistorySnapshot[];
   historyFuture: HistorySnapshot[];
   saveStatus: 'saved' | 'saving' | 'unsaved';
+  /** 服务端项目版本号（乐观锁），保存时回传以拒绝旧状态覆盖 */
+  projectRevision: number;
 
   // Viewport transform
   panX: number;
@@ -59,6 +74,7 @@ interface StudioState {
   showGrid: boolean;
   theme: 'dark' | 'light';
   toggleTheme: () => void;
+  setTheme: (theme: 'dark' | 'light') => void;
 
   // Sidebar, Editor Dock, Overlays & modals
   activeSidebarTab: SidebarTab;
@@ -151,12 +167,28 @@ interface StudioState {
   instantiateSkill: (skill: SkillTemplate) => void;
 
   spawnStoryboardPipeline: (story: string, shots: ScriptShot[], originNodeId?: string) => void;
+  /** 把某个剧本节点的全部资产图（按标题匹配 角色/场景/道具 · 名字）一次性提交生成 */
+  generateAssetImages: (scriptNodeId: string) => Promise<number>;
+  /** 生成全部镜头：chain=true 走串行链路（上一镜末帧=下一镜首帧），否则并行 */
+  generateShotVideos: (scriptNodeId: string, linkMode: 'ref' | 'chain') => Promise<number>;
+  /** 带资产的故事板流水线：剧本节点 + 角色/场景/道具图节点 + 每镜视频（按资产绑定参考）+ 剪辑器 */
+  spawnAssetPipeline: (payload: {
+    story: string;
+    shots: ScriptShot[];
+    assets: ScriptAssets;
+    title?: string;
+    originNodeId?: string;
+    /** ref=多图参考保持一致；chain=上一镜末帧接下一镜首帧（FLF2V） */
+    linkMode?: 'ref' | 'chain';
+  }) => void;
   setExpandedPanelNode: (id: string | null) => void;
   setAgentOpen: (open: boolean) => void;
   openAssetModal: (mode: 'history' | 'characters', targetNodeId?: string | null) => void;
   closeAssetModal: () => void;
-  setHardwareModalOpen: (open: boolean, tab?: 'engine' | 'check' | 'llm') => void;
-  hardwareModalTab: 'engine' | 'check' | 'llm';
+  setHardwareModalOpen: (open: boolean, tab?: SettingsSection | 'engine' | 'check' | 'llm') => void;
+  hardwareModalTab: SettingsSection;
+  settingsSubTab: SettingsModelsTab;
+  setSettingsSubTab: (t: SettingsModelsTab) => void;
   clearCanvas: () => void;
   saveToServer: () => Promise<void>;
 }
@@ -282,6 +314,35 @@ function createInitialNode(kind: NodeKind, x: number, y: number, existingNodes: 
 }
 
 let wsRef: WebSocket | null = null;
+type RemoteProject = {
+  projectName?: string;
+  activeCanvasId?: string;
+  canvases?: CanvasTabPage[];
+  nodes?: CanvasNode[];
+  edges?: CanvasEdge[];
+  groups?: NodeGroup[];
+};
+
+/** 冲突时采用服务端最新项目（本地这次改动丢弃，并提示一次） */
+function adoptRemoteProject(
+  set: (patch: Partial<StudioState>) => void,
+  remote: RemoteProject,
+  revision: number,
+  notify: (msg: string) => void
+) {
+  set({
+    projectName: remote.projectName || undefined,
+    activeCanvasId: remote.activeCanvasId || undefined,
+    canvases: remote.canvases || [],
+    nodes: remote.nodes || [],
+    edges: remote.edges || [],
+    groups: remote.groups || [],
+    projectRevision: revision,
+    saveStatus: 'unsaved',
+  });
+  notify('检测到其他窗口更新过项目，已自动加载最新版本（本次改动未保存）');
+}
+
 let autoSaveTimer: number | null = null;
 let isBootstrapped = false;
 const pendingSubmitNodeIds = new Set<string>();
@@ -498,11 +559,14 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   historyPast: [],
   historyFuture: [],
   saveStatus: 'saved',
+  projectRevision: 0,
 
   panX: 0,
   panY: 0,
   zoom: 1,
-  hardwareModalTab: 'engine' as 'engine' | 'check' | 'llm',
+  hardwareModalTab: 'general' as SettingsSection,
+  settingsSubTab: 'llm' as SettingsModelsTab,
+  setSettingsSubTab: (settingsSubTab) => set({ settingsSubTab }),
   toolMode: 'select',
   snapToGrid: true,
   showGrid: true,
@@ -510,6 +574,12 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   toggleTheme: () =>
     set((s) => {
       const next = s.theme === 'dark' ? 'light' : 'dark';
+      if (typeof document !== 'undefined') document.documentElement.dataset.theme = next;
+      try { localStorage.setItem('qiyu-theme', next); } catch { /* 忽略 */ }
+      return { theme: next };
+    }),
+  setTheme: (next) =>
+    set(() => {
       if (typeof document !== 'undefined') document.documentElement.dataset.theme = next;
       try { localStorage.setItem('qiyu-theme', next); } catch { /* 忽略 */ }
       return { theme: next };
@@ -562,7 +632,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         api.getPromptSkills().catch(() => ({ skillsDir: '', skills: [] })),
         api.getCustomWorkflows().catch(() => ({ workflows: [] })),
         api.getLlmConfig().catch(() => ({ config: null })),
-        api.getProject().catch(() => ({ project: null })),
+        api.getProject().catch(() => ({ project: null, revision: 0 })),
         api.getQueue().catch(() => ({ jobs: [] })),
       ]);
 
@@ -581,6 +651,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
       // Restore auto-saved canvases & project cleanly on reload
       const savedProj = projRes?.project as Record<string, unknown> | null;
+      if (typeof projRes?.revision === 'number') patch.projectRevision = projRes.revision;
       if (savedProj && get().nodes.length === 0) {
         if (typeof savedProj.projectName === 'string' && savedProj.projectName) {
           patch.projectName = savedProj.projectName;
@@ -1726,13 +1797,323 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     get().pushToast(`已自动生成 角色锚点 + ${videoNodes.length} 个 MiniMax H3 镜头 + 剪辑器完整流水线`, 'success');
   },
 
+  generateAssetImages: async (scriptNodeId) => {
+    const state = get();
+    const scriptNode = state.nodes.find((n) => n.id === scriptNodeId);
+    const assets = scriptNode?.scriptData?.assets;
+    if (!assets) {
+      get().pushToast('这个剧本还没有资产清单，请先拆解分镜', 'info');
+      return 0;
+    }
+    const groups: Array<{ key: 'characters' | 'scenes' | 'props'; label: string }> = [
+      { key: 'characters', label: '角色' },
+      { key: 'scenes', label: '场景' },
+      { key: 'props', label: '道具' },
+    ];
+    const wanted: Array<{ title: string; assetName: string }> = [];
+    groups.forEach((g) => {
+      (assets[g.key] || []).forEach((a) => wanted.push({ title: `${g.label} · ${a.name}`, assetName: a.name }));
+    });
+
+    const allMatched = state.nodes.filter(
+      (n) => n.kind === 'image' && wanted.some((w) => n.title === w.title)
+    );
+    // 已经有图（资产库复用 / 之前生成过）的不重复渲染
+    const targets = allMatched.filter((n) => !n.mediaUrl);
+    const skipped = allMatched.length - targets.length;
+    if (!allMatched.length) {
+      get().pushToast('画布上还没有资产图节点，请先点「按资产铺画布」', 'info');
+      return 0;
+    }
+    if (!targets.length) {
+      get().pushToast(`${skipped} 张资产图都已有图（含资产库复用），无需重新生成`, 'info');
+      return 0;
+    }
+
+    const items = targets.map((node) => ({
+      nodeId: node.id,
+      kind: 'image',
+      title: node.title,
+      prompt: node.prompt || '',
+      mode: node.imageMode || 't2i',
+      modelPreset: node.modelPreset || 'h3-image-int8',
+      aspect: node.aspect || (node.title.startsWith('场景') ? '16:9' : '1:1'),
+      resolution: node.resolutionTier || '1K',
+      duration: 5,
+      nativeAudio: false,
+      steps: presetSteps(node.modelPreset) ?? node.advanced?.steps ?? 20,
+      cfg: node.advanced?.cfg ?? 1.0,
+      seed: Math.floor(Math.random() * 99999999),
+      shiftVideo: node.advanced?.shiftVideo ?? 12.0,
+      shiftAudio: node.advanced?.shiftAudio ?? 3.0,
+      loraName: node.advanced?.loraName,
+      loraStrength: node.advanced?.loraStrength ?? 1.0,
+      latentUpscale: Boolean(node.advanced?.latentUpscale),
+      upscaleTarget: node.advanced?.upscaleTarget || '768P',
+      upscaleScale: node.advanced?.upscaleScale || 2,
+      creativity: node.advanced?.kandinskyCreativity ?? 4,
+      colorCorrection: node.advanced?.seedvrColorCorrection || 'none',
+      autoFreeVram: true,
+      refImageUrls: [] as string[],
+      skillRefs: [] as unknown[],
+      extraLoras: [] as unknown[],
+    }));
+
+    // 先标记排队，避免用户重复点击
+    targets.forEach((n) => {
+      get().updateNode(n.id, { status: 'queued', progress: 3, statusMessage: '排队生成资产图…', activeJobId: null });
+    });
+
+    try {
+      const res = await api.generateBatch(items);
+      for (const job of res.jobs || []) {
+        if (job?.nodeId && job?.id) get().updateNode(job.nodeId, { activeJobId: job.id, status: 'queued', progress: 5 });
+      }
+      await get().refreshQueue().catch(() => {});
+      get().pushToast(
+        `已提交 ${res.count || items.length} 张资产图生成任务${skipped ? `（跳过 ${skipped} 张已有图）` : ''}，可在队列里看进度`,
+        'success'
+      );
+      return res.count || items.length;
+    } catch (err) {
+      targets.forEach((n) => get().updateNode(n.id, { status: 'failed', statusMessage: (err as Error).message }));
+      get().pushToast(`资产图提交失败：${(err as Error).message}`, 'error');
+      return 0;
+    }
+  },
+
+  generateShotVideos: async (scriptNodeId, linkMode) => {
+    const state = get();
+    const scriptNode = state.nodes.find((n) => n.id === scriptNodeId);
+    const shots = scriptNode?.scriptData?.shots || [];
+    if (!shots.length) {
+      get().pushToast('这个剧本还没有分镜，请先拆解', 'info');
+      return 0;
+    }
+    const ordered = [...shots].sort((a, b) => a.shotNumber - b.shotNumber);
+    const targets = ordered
+      .map((shot) => {
+        const node = state.nodes.find((n) => n.kind === 'video' && n.title.startsWith(`镜头 ${shot.shotNumber} ·`));
+        return node ? { shot, node } : null;
+      })
+      .filter(Boolean) as Array<{ shot: ScriptShot; node: CanvasNode }>;
+    if (!targets.length) {
+      get().pushToast('画布上还没有镜头节点，请先「按资产铺画布」', 'info');
+      return 0;
+    }
+
+    const items = targets.map(({ shot, node }, idx) => {
+      // 参考图模式：取节点入边上的图片（顺序与 <Picture n> 一致）
+      const refImageUrls = linkMode === 'chain'
+        ? []
+        : (state.edges || [])
+            .filter((e) => e.targetId === node.id)
+            .map((e) => state.nodes.find((n) => n.id === e.sourceId))
+            .filter((n): n is CanvasNode => Boolean(n && n.kind === 'image' && n.mediaUrl))
+            .map((n) => n.mediaUrl as string);
+      return {
+        nodeId: node.id,
+        kind: 'video',
+        title: node.title,
+        prompt: node.prompt || shot.h3Prompt,
+        mode: node.videoMode || 'ref2va',
+        modelPreset: node.modelPreset || 'h3-cinema-pro',
+        aspect: node.aspect || '16:9',
+        resolution: node.resolutionTier || '544P',
+        duration: node.clipDuration || Math.round(Number(shot.duration) || 5),
+        nativeAudio: node.nativeAudio !== false,
+        steps: presetSteps(node.modelPreset) ?? node.advanced?.steps ?? 20,
+        cfg: node.advanced?.cfg ?? 1.0,
+        seed: Math.floor(Math.random() * 99999999),
+        shiftVideo: node.advanced?.shiftVideo ?? 12.0,
+        shiftAudio: node.advanced?.shiftAudio ?? 3.0,
+        loraName: node.advanced?.loraName,
+        loraStrength: node.advanced?.loraStrength ?? 1.0,
+        latentUpscale: Boolean(node.advanced?.latentUpscale),
+        upscaleTarget: node.advanced?.upscaleTarget || '768P',
+        upscaleScale: node.advanced?.upscaleScale || 2,
+        creativity: node.advanced?.kandinskyCreativity ?? 4,
+        colorCorrection: node.advanced?.seedvrColorCorrection || 'none',
+        autoFreeVram: false,
+        refImageUrls,
+        refAudioUrl: undefined,
+        firstFrameUrl: undefined,
+        lastFrameUrl: undefined,
+        skillRefs: [] as unknown[],
+        extraLoras: [] as unknown[],
+        // 串行链路关键：声明依赖上一镜，服务端才会把它的末帧注入为本镜首帧
+        dependsOnNodeIds: linkMode === 'chain' && idx > 0 ? [targets[idx - 1].node.id] : [],
+      };
+    });
+
+    targets.forEach(({ node }) =>
+      get().updateNode(node.id, { status: 'queued', progress: 2, statusMessage: '排队渲染镜头…', activeJobId: null })
+    );
+
+    try {
+      const res =
+        linkMode === 'chain'
+          ? await api.generateChain(items)
+          : await api.generateBatch(items);
+      const jobs = (res as { jobs?: QueueJobItem[] }).jobs || [];
+      for (const job of jobs) {
+        if (job?.nodeId && job?.id) get().updateNode(job.nodeId, { activeJobId: job.id, status: 'queued', progress: 4 });
+      }
+      await get().refreshQueue().catch(() => {});
+      get().pushToast(
+        linkMode === 'chain'
+          ? `已按「首尾帧连续」串行提交 ${items.length} 个镜头，上一镜末帧会自动接下一镜首帧`
+          : `已并行提交 ${items.length} 个镜头渲染任务`,
+        'success'
+      );
+      return items.length;
+    } catch (err) {
+      targets.forEach(({ node }) =>
+        get().updateNode(node.id, { status: 'failed', statusMessage: (err as Error).message })
+      );
+      get().pushToast(`镜头提交失败：${(err as Error).message}`, 'error');
+      return 0;
+    }
+  },
+
+  spawnAssetPipeline: ({ story, shots, assets, title, originNodeId, linkMode = 'ref' }) => {
+    if (!shots.length) {
+      get().pushToast('没有分镜可铺，请先生成分镜表', 'info');
+      return;
+    }
+    const state = get();
+    const baseNode = originNodeId ? state.nodes.find((n) => n.id === originNodeId) : null;
+    const baseX = baseNode ? baseNode.x : 110;
+    const baseY = baseNode
+      ? baseNode.y
+      : state.nodes.length
+        ? Math.max(...state.nodes.map((n) => n.y + n.height)) + 130
+        : 96;
+    const totalSec = shots.reduce((a, b) => a + Number(b.duration || 5), 0);
+    const cleanTitle = (title || story || '未命名短片').replace(/^《|》$/g, '').slice(0, 16) || '未命名短片';
+
+    // ① 剧本节点（已有则原地更新）
+    let scriptNode = baseNode;
+    const scriptPayload = {
+      story,
+      targetDurationSec: totalSec,
+      shotCount: shots.length,
+      shots,
+      assets,
+      linkMode,
+    };
+    if (scriptNode && scriptNode.kind === 'script') {
+      get().updateNode(scriptNode.id, { scriptData: scriptPayload });
+    } else {
+      scriptNode = get().addNode('script', baseX, baseY + 40, {
+        title: `剧本 · ${cleanTitle}`,
+        scriptData: scriptPayload,
+      });
+    }
+
+    // ② 资产图节点：角色(1:1) → 场景(16:9) → 道具(1:1)，各占一行
+    const assetNodes: Array<{ id: string; name: string; group: 'characters' | 'scenes' | 'props' }> = [];
+    const groups: Array<{ key: 'characters' | 'scenes' | 'props'; label: string; aspect: '1:1' | '16:9' | '9:16' }> = [
+      { key: 'characters', label: '角色', aspect: '1:1' },
+      { key: 'scenes', label: '场景', aspect: '16:9' },
+      { key: 'props', label: '道具', aspect: '1:1' },
+    ];
+    groups.forEach((group, rowIdx) => {
+      (assets[group.key] || []).forEach((asset, i) => {
+        const node = get().addNode('image', baseX + 430 + i * 300, baseY + 40 + rowIdx * 300, {
+          title: `${group.label} · ${asset.name}`,
+          prompt: asset.prompt,
+          aspect: group.aspect,
+          resolutionTier: '1K',
+          // 资产库已有现成图：直接挂上，省一次渲染
+          ...(asset.imageUrl ? { mediaUrl: asset.imageUrl, status: 'completed' as const } : {}),
+        });
+        assetNodes.push({ id: node.id, name: asset.name, group: group.key });
+      });
+    });
+
+    // ③ 每镜视频节点（右侧 3 列网格），按角色/场景/道具绑定参考图
+    const videoStartX = baseX + 430 + 3 * 300 + 90;
+    const videoNodes: CanvasNode[] = [];
+    shots.slice(0, 12).forEach((shot, idx) => {
+      const col = idx % 3;
+      const row = Math.floor(idx / 3);
+      const chained = linkMode === 'chain' && idx > 0;
+      const vNode = get().addNode('video', videoStartX + col * 420, baseY + 40 + row * 320, {
+        title: `镜头 ${shot.shotNumber} · ${shot.arc}`,
+        prompt: shot.h3Prompt,
+        videoMode: chained ? 'flf2v' : 'ref2va',
+        modelPreset: chained ? 'h3-fl2va-turbo8' : 'h3-ref2va-turbo4',
+        clipDuration: Math.min(15, Math.max(5, Math.round(Number(shot.duration) || 5))),
+        resolutionTier: '544P',
+        aspect: '16:9',
+        nativeAudio: true,
+      });
+      videoNodes.push(vNode);
+      get().addEdge(scriptNode.id, vNode.id, 'context', '剧本');
+
+      if (chained) {
+        // 首尾帧串联：上一镜完成后的末帧自动作为本镜首帧（队列侧 chain 自动传递）
+        get().addEdge(videoNodes[idx - 1].id, vNode.id, 'first_frame', '首尾帧');
+      } else {
+        // 参考图绑定：先角色、再场景、再道具，保证 <Picture n> 序号稳定
+        const wanted = new Set<string>([
+          ...(shot.characters || []),
+          ...(shot.character ? shot.character.split(' / ') : []),
+          shot.scene || '',
+          ...(shot.props || []),
+        ].map((x) => String(x).trim()).filter(Boolean));
+        for (const key of ['characters', 'scenes', 'props'] as const) {
+          assetNodes
+            .filter((a) => a.group === key && wanted.has(a.name))
+            .forEach((a) => get().addEdge(a.id, vNode.id, 'ref_image', a.name));
+        }
+      }
+    });
+
+    // ④ 剪辑器：把最后一列镜头汇入
+    const editorNode = get().addNode('editor', videoStartX + 3 * 420 + 30, baseY + 40, {
+      title: '剪辑器 · 全片拼接导出',
+      editorData: {
+        projectTitle: cleanTitle,
+        exportResolution: '1280x720',
+        fps: 24,
+        clips: [],
+        audioTracks: [],
+      },
+    });
+    videoNodes.slice(-1).forEach((v) => get().addEdge(v.id, editorNode.id, 'timeline', '汇入时间轴'));
+
+    get().selectNodes([]);
+    // 铺完自动适配视图：新节点分布在右下，不 fit 的话用户会"看不到生成结果"
+    try {
+      if (typeof window !== 'undefined') get().fitView(window.innerWidth, window.innerHeight);
+    } catch {
+      /* 忽略 */
+    }
+    get().pushToast(
+      `已铺画布：剧本 + ${assetNodes.length} 个资产图 + ${videoNodes.length} 个分镜视频 + 剪辑器`,
+      'success'
+    );
+  },
+
   setExpandedPanelNode: (expandedPanelNodeId) => set({ expandedPanelNodeId }),
   setAgentOpen: (agentOpen) => set({ agentOpen }),
   openAssetModal: (assetModalMode, assetModalCallbackNodeId = null) =>
     set({ assetModalOpen: true, assetModalMode, assetModalCallbackNodeId }),
   closeAssetModal: () => set({ assetModalOpen: false, assetModalCallbackNodeId: null }),
-  setHardwareModalOpen: (hardwareModalOpen, tab) =>
-    set({ hardwareModalOpen, ...(tab ? { hardwareModalTab: tab } : {}) }),
+  setHardwareModalOpen: (hardwareModalOpen, tab) => {
+    // 兼容旧调用点：'llm' / 'engine' / 'check' 统一落到「模型」分区下的对应二级页签
+    const legacy: Record<string, { section: SettingsSection; sub: SettingsModelsTab }> = {
+      llm: { section: 'models', sub: 'llm' },
+      engine: { section: 'models', sub: 'engine' },
+      check: { section: 'models', sub: 'hardware' },
+    };
+    if (!tab) return set({ hardwareModalOpen });
+    const map = legacy[tab];
+    if (map) return set({ hardwareModalOpen, hardwareModalTab: map.section, settingsSubTab: map.sub });
+    return set({ hardwareModalOpen, hardwareModalTab: tab as SettingsSection });
+  },
   clearCanvas: () => {
     get().pushHistory();
     set({ nodes: [], edges: [], groups: [], selectedNodeIds: [], selectedEdgeId: null, expandedPanelNodeId: null });
@@ -1746,15 +2127,37 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         ? { ...c, nodes: s.nodes, edges: s.edges, groups: s.groups, panX: s.panX, panY: s.panY, zoom: s.zoom }
         : c
     );
-    await api.saveProject({
-      projectName: s.projectName,
-      activeCanvasId: s.activeCanvasId,
-      canvases: syncedCanvases,
-      nodes: s.nodes,
-      edges: s.edges,
-      groups: s.groups,
-    });
-    set({ canvases: syncedCanvases, saveStatus: 'saved' });
+    try {
+      const res = await api.saveProject(
+        {
+          projectName: s.projectName,
+          activeCanvasId: s.activeCanvasId,
+          canvases: syncedCanvases,
+          nodes: s.nodes,
+          edges: s.edges,
+          groups: s.groups,
+        },
+        s.projectRevision
+      );
+      set({
+        canvases: syncedCanvases,
+        saveStatus: 'saved',
+        projectRevision: typeof res?.revision === 'number' ? res.revision : s.projectRevision,
+      });
+    } catch (err) {
+      const e = err as Error & {
+        status?: number;
+        payload?: { project?: Record<string, unknown>; revision?: number };
+      };
+      if (e.status === 409 && e.payload?.project) {
+        adoptRemoteProject(set, e.payload.project as RemoteProject, e.payload.revision ?? s.projectRevision, (m) =>
+          get().pushToast(m, 'info')
+        );
+        return;
+      }
+      set({ saveStatus: 'unsaved' });
+      throw err;
+    }
     get().pushToast('画布工程已保存至本地', 'success');
   },
 }));
@@ -1779,17 +2182,33 @@ useStudioStore.subscribe((state, prev) => {
         : c
     );
     try {
-      await api.saveProject({
-        projectName: s.projectName,
-        activeCanvasId: s.activeCanvasId,
-        canvases: syncedCanvases,
-        nodes: s.nodes,
-        edges: s.edges,
-        groups: s.groups,
+      const res = await api.saveProject(
+        {
+          projectName: s.projectName,
+          activeCanvasId: s.activeCanvasId,
+          canvases: syncedCanvases,
+          nodes: s.nodes,
+          edges: s.edges,
+          groups: s.groups,
+        },
+        s.projectRevision
+      );
+      useStudioStore.setState({
+        saveStatus: 'saved',
+        projectRevision: typeof res?.revision === 'number' ? res.revision : s.projectRevision,
       });
-      useStudioStore.setState({ saveStatus: 'saved' });
-    } catch {
-      // silent retry on next edit
+    } catch (err) {
+      const e = err as Error & { status?: number; payload?: { project?: unknown; revision?: number } };
+      if (e.status === 409 && e.payload?.project) {
+        adoptRemoteProject(
+          (patch) => useStudioStore.setState(patch),
+          e.payload.project as RemoteProject,
+          e.payload.revision ?? s.projectRevision,
+          (m) => useStudioStore.getState().pushToast(m, 'info')
+        );
+        return;
+      }
+      // 其他错误：静默，下次编辑再试
     }
   }, 1800);
 });

@@ -22,7 +22,15 @@ async function jsonReq<T>(url: string, options?: RequestInit): Promise<T> {
     ...options,
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  if (!res.ok) {
+    const err = new Error(data.message || data.error || `HTTP ${res.status}`) as Error & {
+      status?: number;
+      payload?: unknown;
+    };
+    err.status = res.status;
+    err.payload = data;
+    throw err;
+  }
   return data;
 }
 
@@ -195,6 +203,38 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  /** 大模型写剧本（本地 LLM）：一句话梗概 → 结构化剧本 + 角色/场景/道具 */
+  writeScript: (payload: { idea: string; durationSec?: number; styleHint?: string }) =>
+    jsonReq<{
+      title: string;
+      logline: string;
+      style: string;
+      durationSec: number;
+      characters: Array<{ name: string; look: string; role: string }>;
+      scenes: Array<{ name: string; look: string }>;
+      props: Array<{ name: string; look: string }>;
+      beats: Array<{ act: string; summary: string; dialogue: string }>;
+      scriptText: string;
+      provider: string;
+    }>('/api/script/write', { method: 'POST', body: JSON.stringify(payload) }),
+
+  /** 大模型分镜：剧本 → 分镜表 + 资产清单（失败自动回落规则引擎，warning 里带原因） */
+  storyboardBreakdown: (payload: { story: string; shotCount?: number; targetDurationSec?: number }) =>
+    jsonReq<{
+      title: string;
+      totalDurationSec: number;
+      shotCount: number;
+      shots: Array<Record<string, unknown>>;
+      assets: {
+        characters: Array<{ name: string; prompt: string }>;
+        scenes: Array<{ name: string; prompt: string }>;
+        props: Array<{ name: string; prompt: string }>;
+      };
+      provider: string;
+      mode: 'llm' | 'rules';
+      warning?: string;
+    }>('/api/script/storyboard', { method: 'POST', body: JSON.stringify(payload) }),
+
   breakdownScript: (payload: { story: string; targetDurationSec: number; shotCount?: number }) =>
     jsonReq<{ title: string; totalDurationSec: number; shotCount: number; provider: string; shots: Array<Record<string, unknown>> }>('/api/script/breakdown', {
       method: 'POST',
@@ -261,11 +301,35 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  agentChat: (message: string, canvasSummary: Record<string, unknown>) =>
-    jsonReq<{ reply: string; actions: Array<{ type: string; label: string; payload: Record<string, unknown> }> }>('/api/agent/chat', {
+  agentChat: (
+    message: string,
+    canvasSummary: Record<string, unknown>,
+    agentId = 'director',
+    history: Array<{ role: 'user' | 'assistant'; text: string }> = []
+  ) =>
+    jsonReq<{
+      reply: string;
+      actions: Array<{ type: string; label: string; payload: Record<string, unknown> }>;
+      provider?: string;
+      mode?: 'orchestrated' | string;
+    }>('/api/agent/chat', {
       method: 'POST',
-      body: JSON.stringify({ message, canvasSummary }),
+      body: JSON.stringify({ message, canvasSummary, agentId, history }),
     }),
+  agentRoles: () =>
+    jsonReq<{
+      roles: Array<{
+        id: string;
+        name: string;
+        short: string;
+        tagline: string;
+        desc: string;
+        replyLead: string;
+        capabilities: string[];
+        recommendedSkills?: string[];
+        dot: string;
+      }>;
+    }>('/api/agent/roles'),
 
   getAssets: (type = 'all') => jsonReq<{ assets: AssetItem[] }>(`/api/assets?type=${encodeURIComponent(type)}`),
   toggleAssetSaved: (id: string, saved?: boolean) =>
@@ -311,13 +375,59 @@ export const api = {
   saveLlmConfig: (cfg: Partial<LlmConfig>) =>
     jsonReq<{ config: LlmConfig }>('/api/llm/config', { method: 'POST', body: JSON.stringify(cfg) }),
   localEngineStatus: () =>
-    jsonReq<{ engineInstalled: boolean; modelPresent: boolean; running: boolean; starting: boolean; port: number; baseUrl: string; model: string; modelDir: string; modelFile: string; error: string }>('/api/local-engine/status'),
+    jsonReq<{
+      engineInstalled: boolean;
+      modelPresent: boolean;
+      running: boolean;
+      starting: boolean;
+      port: number;
+      baseUrl: string;
+      model: string;
+      modelDir: string;
+      modelFile: string;
+      hint?: string;
+      searchedEngineDirs?: string[];
+      searchedModelDirs?: string[];
+      error: string;
+    }>('/api/local-engine/status'),
   localEngineStart: (opts?: { contextSize?: number; gpuLayers?: number }) =>
     jsonReq<{ ok: boolean; error?: string; port?: number; baseUrl?: string; model?: string; status: unknown }>('/api/local-engine/start', {
       method: 'POST',
       body: JSON.stringify(opts || {}),
     }),
   localEngineStop: () => jsonReq<{ ok: boolean; status: unknown }>('/api/local-engine/stop', { method: 'POST', body: '{}' }),
+
+  // ---- 模型中心：国内镜像直下 + 多模型切换 ----
+  getModels: () =>
+    jsonReq<{
+      dir: string;
+      active: string;
+      items: Array<{
+        id: string;
+        name: string;
+        params: string;
+        sizeGB: number | null;
+        minVram: number | null;
+        file: string;
+        desc: string;
+        tags?: string[];
+        installed: boolean;
+        localSizeGB: number | null;
+        active: boolean;
+        download: { status: string; received: number; total: number; percent: number | null; speedMBps: number | null; error: string | null } | null;
+      }>;
+    }>('/api/models'),
+  downloadModel: (id: string) =>
+    jsonReq<{ ok: boolean; started?: boolean; already?: boolean }>('/api/models/download', {
+      method: 'POST',
+      body: JSON.stringify({ id }),
+    }),
+  activateModel: (id: string) =>
+    jsonReq<{ ok: boolean; result?: { ok?: boolean; error?: string }; active?: string }>('/api/models/activate', {
+      method: 'POST',
+      body: JSON.stringify({ id }),
+    }),
+  deleteModel: (id: string) => jsonReq<{ ok: boolean }>(`/api/models/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   localLlmModels: () =>
     jsonReq<{ providers: Array<{ id: string; label: string; baseUrl: string; models: string[] }> }>('/api/llm/local-models'),
   testLlmConnection: (cfg?: Partial<LlmConfig>) =>
@@ -325,13 +435,98 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(cfg || {}),
     }),
+  listProviderModels: (cfg: { baseUrl: string; apiKey?: string; protocol?: 'openai' | 'anthropic' }) =>
+    jsonReq<{ models: string[]; url: string }>('/api/llm/models', { method: 'POST', body: JSON.stringify(cfg) }),
+
+  getSystemInfo: () =>
+    jsonReq<{
+      ok: boolean;
+      dataDir: string;
+      mediaDir: string;
+      exportsDir: string;
+      logsDir: string;
+      media: { count: number; bytes: number; mb: number };
+      exports: { count: number; bytes: number; mb: number };
+      assets: number;
+      orphan: { count: number; mb: number; files: Array<{ name: string; mb: number }> };
+      appVersion: string;
+      node: string;
+      platform: string;
+      uptimeSec: number;
+    }>('/api/system/info'),
+  getSystemPaths: () =>
+    jsonReq<{
+      dataDir: string;
+      mediaDir: string;
+      exportsDir: string;
+      envDataDir: string;
+      defaultDataDir: string;
+      platform: string;
+    }>('/api/system/paths'),
+  setSystemDataDir: (dataDir: string) =>
+    jsonReq<{ ok: boolean; saved: string; current: string; requiresRestart: boolean }>('/api/system/paths', {
+      method: 'POST',
+      body: JSON.stringify({ dataDir }),
+    }),
+  /** 运行依赖（ffmpeg / Python / ComfyUI）状态与一键安装 */
+  getDepsStatus: () =>
+    jsonReq<{
+      platform: string;
+      depsDir: string;
+      comfyUrl: string;
+      deps: Array<{
+        id: 'ffmpeg' | 'python' | 'comfyui';
+        name: string;
+        ready: boolean;
+        version: string | null;
+        path: string | null;
+        bundled: boolean;
+        detail: string;
+      }>;
+    }>('/api/deps/status'),
+  installDep: (dep: 'ffmpeg' | 'python' | 'comfyui', torchCuda?: boolean) =>
+    jsonReq<{ ok: boolean; jobId: string; dep: string }>('/api/deps/install', {
+      method: 'POST',
+      body: JSON.stringify({ dep, torchCuda: Boolean(torchCuda) }),
+    }),
+  getDepJob: (jobId: string) =>
+    jsonReq<{
+      id: string;
+      dep: string;
+      status: 'running' | 'done' | 'error';
+      stage: string;
+      percent: number;
+      message: string;
+      log: string[];
+      error: string | null;
+      startedAt: string;
+      finishedAt: string | null;
+    }>(`/api/deps/job/${jobId}`),
+  getMcpConfig: () =>
+    jsonReq<{ config: { enabled: boolean; transport: 'http' | 'sse'; host: string; port: number; note?: string } }>('/api/mcp/config'),
+  saveMcpConfig: (cfg: { enabled?: boolean; transport?: 'http' | 'sse'; host?: string; port?: number; note?: string }) =>
+    jsonReq<{ config: { enabled: boolean; transport: 'http' | 'sse'; host: string; port: number; note?: string } }>('/api/mcp/config', {
+      method: 'POST',
+      body: JSON.stringify(cfg),
+    }),
+
+  cleanMediaCache: (files: string[]) =>
+    jsonReq<{ deleted: string[]; freedMB: number; remaining: number }>('/api/system/cache/clean', {
+      method: 'POST',
+      body: JSON.stringify({ files }),
+    }),
 
   getCharacters: () => jsonReq<{ characters: CharacterItem[] }>('/api/characters'),
   saveCharacter: (char: Partial<CharacterItem>) => jsonReq<{ character: CharacterItem }>('/api/characters', { method: 'POST', body: JSON.stringify(char) }),
   deleteCharacter: (id: string) => jsonReq<{ ok: boolean }>(`/api/characters/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
-  getProject: () => jsonReq<{ project: Record<string, unknown> | null }>('/api/project'),
-  saveProject: (project: Record<string, unknown>) => jsonReq<{ project: Record<string, unknown> }>('/api/project', { method: 'POST', body: JSON.stringify(project) }),
+  getProject: () =>
+    jsonReq<{ project: Record<string, unknown> | null; revision: number }>('/api/project'),
+  saveProject: (project: Record<string, unknown>, baseRevision?: number) =>
+    jsonReq<{ project: Record<string, unknown>; revision: number }>('/api/project', {
+      method: 'POST',
+      body: JSON.stringify(baseRevision === undefined ? project : { ...project, baseRevision }),
+    }),
 
   getSystemLogs: () => jsonReq<{ logsDir: string; comfyLog: string; studioLog: string }>('/api/system/logs'),
   shutdownStudio: () => jsonReq<{ ok: boolean; message: string }>('/api/system/shutdown', { method: 'POST' }),

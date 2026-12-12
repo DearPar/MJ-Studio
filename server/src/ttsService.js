@@ -9,7 +9,9 @@ import { STUDIO_CONFIG } from './config.js';
 const execFileAsync = promisify(execFile);
 
 const PYTHON_EXE = STUDIO_CONFIG.pythonExe;
-const FFMPEG = STUDIO_CONFIG.ffmpegPath;
+// 路径动态解析：一键安装 ffmpeg 后无需重启进程即可生效
+const ffmpegBin = () => STUDIO_CONFIG.ffmpegPath;
+const ffprobeBin = () => STUDIO_CONFIG.ffprobePath;
 
 export const TTS_VOICES = [
   { id: 'zh-CN-XiaoxiaoNeural', label: '晓晓 · 温暖电影女声 (中文)', lang: 'zh-CN' },
@@ -70,7 +72,7 @@ export async function synthesizeVoiceover({
     const ffArgs = ['-y', '-i', rawMp3];
     if (af) ffArgs.push('-af', af);
     ffArgs.push('-acodec', 'pcm_s16le', '-ar', '32000', '-ac', '2', outPath);
-    await execFileAsync(FFMPEG, ffArgs, { timeout: 25000 });
+    await execFileAsync(ffmpegBin(), ffArgs, { timeout: 25000 });
     fs.rmSync(rawMp3, { force: true });
   } catch {
     // Offline fallback: Windows native System.Speech SAPI
@@ -87,7 +89,7 @@ export async function synthesizeVoiceover({
     const ffArgs = ['-y', '-i', rawSapi];
     if (af) ffArgs.push('-af', af);
     ffArgs.push('-acodec', 'pcm_s16le', '-ar', '32000', '-ac', '2', outPath);
-    await execFileAsync(FFMPEG, ffArgs, { timeout: 25000 });
+    await execFileAsync(ffmpegBin(), ffArgs, { timeout: 25000 });
     fs.rmSync(rawSapi, { force: true });
     provider = 'Windows 本地离线语音 (SAPI)';
   }
@@ -130,7 +132,7 @@ export async function synthesizeBatchVoiceover({
     const gapPath = path.join(tmpDir, 'gap.wav');
     const safeGap = Math.max(0.05, Math.min(2.0, Number(gapSec) || 0.35));
     await execFileAsync(
-      FFMPEG,
+      ffmpegBin(),
       ['-y', '-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=32000', '-t', safeGap.toFixed(2), '-acodec', 'pcm_s16le', gapPath],
       { timeout: 15000 }
     );
@@ -170,7 +172,7 @@ export async function synthesizeBatchVoiceover({
     const outName = `tts_batch_${batchId}.wav`;
     const outPath = path.join(outDir, outName);
     await execFileAsync(
-      FFMPEG,
+      ffmpegBin(),
       ['-y', '-f', 'concat', '-safe', '0', '-i', listPath, '-acodec', 'pcm_s16le', '-ar', '32000', '-ac', '2', outPath],
       { timeout: 60000 }
     );

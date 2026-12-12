@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X,
   ArrowUp,
@@ -12,18 +13,26 @@ import {
   CheckCircle2,
   AlertCircle,
   ScrollText,
+  Search,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react';
 import { useStudioStore } from '../store/studioStore';
+import { useAgentRoles } from '../hooks/useAgentRoles';
+import { planRoleSkills, rememberAuto } from '../utils/agentSkillSync';
 import { ModelPickerChip } from './ModelPickerChip';
-import { LLMConfigPanel } from './LLMConfigPanel';
+import { PipelinePreviewModal } from './PipelinePreviewModal';
 import { api } from '../services/api';
+import { groupSkills } from '../utils/skillGroups';
 import type { ScriptShot } from '../types/canvas';
 
 interface ChatMsg {
   id: string;
   role: 'user' | 'assistant';
   text: string;
-  actions?: Array<{ type: string; label: string; payload: Record<string, unknown> }>;
+  actions?: Array<{ type: string; label: string; payload: Record<string, unknown>; done?: boolean }>;
+  /** 本回复由谁生成：LLM 编排 / 规则引擎 */
+  meta?: string;
 }
 
 const LLM_PRESETS = [
@@ -46,6 +55,7 @@ const QUICK_ACTIONS = [
 export const AgentDrawer: React.FC = () => {
   const agentOpen = useStudioStore((s) => s.agentOpen);
   const setAgentOpen = useStudioStore((s) => s.setAgentOpen);
+  const setHardwareModalOpen = useStudioStore((s) => s.setHardwareModalOpen);
   const nodes = useStudioStore((s) => s.nodes);
   const agentAttachedNodeIds = useStudioStore((s) => s.agentAttachedNodeIds);
   const agentAttachedAssets = useStudioStore((s) => s.agentAttachedAssets);
@@ -57,6 +67,7 @@ export const AgentDrawer: React.FC = () => {
   const saveLlmConfig = useStudioStore((s) => s.saveLlmConfig);
   const refreshPromptSkills = useStudioStore((s) => s.refreshPromptSkills);
   const addNode = useStudioStore((s) => s.addNode);
+  const updateNode = useStudioStore((s) => s.updateNode);
   const spawnStoryboardPipeline = useStudioStore((s) => s.spawnStoryboardPipeline);
   const pushToast = useStudioStore((s) => s.pushToast);
 
@@ -72,6 +83,11 @@ export const AgentDrawer: React.FC = () => {
   const [cfgApiKey, setCfgApiKey] = useState('');
   const [cfgModel, setCfgModel] = useState('deepseek-chat');
   const [activeSkillIds, setActiveSkillIds] = useState<string[]>([]);
+  const { roles: agentRoles, role, agentId, setAgentId } = useAgentRoles();
+  const [pipelinePreview, setPipelinePreview] = useState<{ story: string; shots: ScriptShot[]; title?: string } | null>(null);
+  const [regeneratingPreview, setRegeneratingPreview] = useState(false);
+  const [skillQuery, setSkillQuery] = useState('');
+  const [collapsedCats, setCollapsedCats] = useState<string[]>([]);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
   const skillUploadRef = useRef<HTMLInputElement>(null);
@@ -115,6 +131,17 @@ export const AgentDrawer: React.FC = () => {
       text: '我是你的本地 MiniMax H3 创作Agent。告诉我你的剧情创意，我能帮你写剧本、按当前显卡显存预算拆分多镜头并一键铺画布；点击右上角「API / Skill」可接入自定义满血大模型 API 与外部 .md 技能包。',
     },
   ]);
+
+  // 技能分组（按 category 归类，空分组自动隐藏）—— 必须在提前 return 之前调用，避免 hooks 数量变化
+  const skillGroups = useMemo(() => {
+    const q = skillQuery.trim().toLowerCase();
+    const filtered = q
+      ? promptSkills.filter((sk) =>
+          [sk.name, sk.description, sk.filename].join(' ').toLowerCase().includes(q)
+        )
+      : promptSkills;
+    return groupSkills(filtered);
+  }, [promptSkills, skillQuery]);
 
   if (!agentOpen) return null;
 
@@ -163,6 +190,41 @@ export const AgentDrawer: React.FC = () => {
     await saveLlmConfig({ activeAgentSkillIds: next }).catch(() => {});
   };
 
+
+  const categorySkillIds = (items: { id: string }[]) => items.map((i) => i.id);
+
+  const toggleCategorySkills = async (items: { id: string }[]) => {
+    const ids = categorySkillIds(items);
+    const allOn = ids.every((id) => activeSkillIds.includes(id));
+    const next = allOn
+      ? activeSkillIds.filter((id) => !ids.includes(id))
+      : [...new Set([...activeSkillIds, ...ids])];
+    setActiveSkillIds(next);
+    await saveLlmConfig({ activeAgentSkillIds: next }).catch(() => {});
+  };
+
+  // 切换角色：若用户没自定义过技能挂载，自动套用该角色的推荐技能
+  const switchRole = async (nextId: string) => {
+    const prevId = agentId;
+    const nextRole = agentRoles.find((r) => r.id === nextId);
+    if (!nextRole || nextId === prevId) return;
+    const availableIds = promptSkills.map((s) => s.id);
+    // 以 store 里的最新配置为准，避免抽屉本地 state 落后于外部改动
+    const liveIds = (useStudioStore.getState().llmConfig?.activeAgentSkillIds || activeSkillIds) as string[];
+    const plan = planRoleSkills(nextRole.id, nextRole.recommendedSkills || [], liveIds, availableIds, prevId);
+    setAgentId(nextId);
+    if (plan.apply) {
+      setActiveSkillIds(plan.ids);
+      rememberAuto(nextId, plan.ids);
+      await saveLlmConfig({ activeAgentSkillIds: plan.ids }).catch(() => {});
+      pushToast(`已切换为「${nextRole.name}」，并套用 ${plan.ids.length} 个推荐技能`, 'success');
+    } else if ((nextRole.recommendedSkills || []).length > 0) {
+      pushToast(`已切换为「${nextRole.name}」，保留你的自定义技能挂载（设置页可一键套用推荐）`, 'info');
+    } else {
+      pushToast(`已切换为「${nextRole.name}」`, 'info');
+    }
+  };
+
   const send = async (presetText?: string) => {
     const raw = (presetText ?? input).trim();
     if (!raw || busy) return;
@@ -179,15 +241,49 @@ export const AgentDrawer: React.FC = () => {
     setMessages((m) => [...m, { id: `u-${Date.now()}`, role: 'user', text }]);
     setBusy(true);
     try {
-      const res = await api.agentChat(text, {
-        nodeCount: nodes.length,
-        attachedNodes: attachedNodes.map((n) => ({ id: n.id, title: n.title, kind: n.kind, prompt: n.prompt })),
-        attachedAssets: agentAttachedAssets.map((a) => ({ id: a.id, name: a.name, type: a.type, url: a.url, duration: a.duration })),
-      });
+      const res = await api.agentChat(
+        text,
+        {
+          nodeCount: nodes.length,
+          selectedNodeIds: useStudioStore.getState().selectedNodeIds || [],
+          nodes: nodes.slice(0, 16).map((n) => ({
+            id: n.id,
+            title: n.title,
+            kind: n.kind,
+            promptSnippet: String(n.prompt || '').slice(0, 120),
+          })),
+          attachedNodes: attachedNodes.map((n) => ({ id: n.id, title: n.title, kind: n.kind, prompt: n.prompt })),
+          attachedAssets: agentAttachedAssets.map((a) => ({ id: a.id, name: a.name, type: a.type, url: a.url, duration: a.duration })),
+        },
+        agentId,
+        messages
+          .filter((m) => m.id !== 'welcome')
+          .slice(-6)
+          .map((m) => ({ role: m.role, text: m.text }))
+      );
+      const msgId = `a-${Date.now()}`;
       setMessages((m) => [
         ...m,
-        { id: `a-${Date.now()}`, role: 'assistant', text: res.reply, actions: res.actions },
+        {
+          id: msgId,
+          role: 'assistant',
+          text: res.reply,
+          actions: res.actions,
+          meta: res.mode === 'orchestrated' ? `LLM 编排 · ${res.provider || '大模型'}` : '规则引擎 · 本地离线',
+        },
       ]);
+      // 剧本/文案类动作：用户已经开口要了，直接落到画布，不必再点一次按钮
+      (res.actions || []).forEach((act, idx) => {
+        if (act.type !== 'spawn_text') return;
+        executeAction(act);
+        setMessages((list) =>
+          list.map((msg) =>
+            msg.id !== msgId
+              ? msg
+              : { ...msg, actions: (msg.actions || []).map((a, i) => (i === idx ? { ...a, done: true } : a)) }
+          )
+        );
+      });
       if (attachedNodes.length || agentAttachedAssets.length) clearAgentAttachments();
     } catch (err) {
       pushToast((err as Error).message, 'error');
@@ -198,14 +294,74 @@ export const AgentDrawer: React.FC = () => {
 
   const executeAction = (act: { type: string; payload: Record<string, unknown> }) => {
     if (act.type === 'spawn_pipeline') {
-      const bd = act.payload.breakdown as { shots: ScriptShot[] };
-      spawnStoryboardPipeline(String(act.payload.story || ''), bd?.shots || []);
+      const bd = act.payload.breakdown as { shots: ScriptShot[]; title?: string };
+      const shots = bd?.shots || [];
+      if (!shots.length) {
+        pushToast('分镜为空，未创建流水线', 'error');
+        return;
+      }
+      // 先给分镜预览，确认后才真正铺画布
+      setPipelinePreview({ story: String(act.payload.story || ''), shots, title: bd?.title });
+    } else if (act.type === 'spawn_text') {
+      // 剧本 / 文案：落到画布上以文字为主的文本节点，并推到视野中央（否则会建在视口外看不见）
+      const content = String(act.payload.content ?? act.payload.text ?? '');
+      if (!content.trim()) {
+        pushToast('剧本文本为空，未创建节点', 'error');
+        return;
+      }
+      const title = String(act.payload.title || '剧本').slice(0, 40);
+      const st = useStudioStore.getState();
+      const { panX, panY, zoom } = st;
+      const w = 560;
+      const h = 560;
+      // 抽屉占右侧 420px，视觉中心要往左让位
+      const screenCx = Math.max(260, (window.innerWidth - 420) / 2);
+      const screenCy = Math.max(240, window.innerHeight / 2);
+      const worldX = (screenCx - panX) / zoom - w / 2;
+      const worldY = (screenCy - panY) / zoom - h / 2;
+      const created = addNode('text', worldX, worldY, {
+        text: content,
+        title,
+        width: w,
+        height: h,
+      });
+      // 直接把视口对准新节点（保持当前缩放，太小则抬到 0.55 保证能读）
+      const z = Math.min(1.05, Math.max(0.55, zoom));
+      st.setViewport(screenCx - (created.x + w / 2) * z, screenCy - (created.y + h / 2) * z, z);
+      st.selectNodes([created.id]);
+      pushToast(`已生成「${title}」文本节点（${content.length} 字）`, 'success');
     } else if (act.type === 'spawn_node') {
       const kind = (act.payload.nodeType as 'video' | 'image' | 'audio') || 'video';
       addNode(kind, 220 + nodes.length * 40, 160 + nodes.length * 30, {
         prompt: String(act.payload.prompt || ''),
       });
       pushToast('创作Agent 已在画布创建节点', 'success');
+    } else if (act.type === 'update_nodes') {
+      const items = Array.isArray(act.payload.items)
+        ? (act.payload.items as Array<{ nodeId: string; prompt: string }>)
+        : [];
+      let changed = 0;
+      const missing: string[] = [];
+      for (const item of items) {
+        const target = nodes.find((n) => n.id === item.nodeId);
+        if (!target) {
+          missing.push(item.nodeId);
+          continue;
+        }
+        updateNode(item.nodeId, { prompt: String(item.prompt || '') });
+        changed += 1;
+      }
+      if (changed) pushToast(`已批量改写 ${changed} 个节点的提示词`, 'success');
+      if (missing.length) pushToast(`${missing.length} 个节点已不在画布上，已跳过`, 'info');
+    } else if (act.type === 'update_node') {
+      const nodeId = String(act.payload.nodeId || '');
+      const target = nodes.find((n) => n.id === nodeId);
+      if (!target) {
+        pushToast('该节点已不在画布上，动作未执行', 'error');
+        return;
+      }
+      updateNode(nodeId, { prompt: String(act.payload.prompt || '') });
+      pushToast(`已改写「${target.title}」的提示词`, 'success');
     }
   };
 
@@ -238,12 +394,18 @@ export const AgentDrawer: React.FC = () => {
       />
 
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-white/[0.07] px-4 py-3">
+      <div data-i18n="true" className="flex items-center justify-between border-b border-white/[0.07] px-4 py-3">
         <div className="flex items-center gap-2.5">
           <span className="agent-orb h-5 w-5" />
           <div>
             <div className="flex items-center gap-1.5 text-[13.5px] font-medium text-white">
               <span>创作Agent</span>
+              <span
+                className="rounded px-1.5 py-0.5 text-[9.5px]"
+                style={{ background: `${role?.dot || '#38bdf8'}22`, color: role?.dot || '#38bdf8' }}
+              >
+                {role?.name || '总导演'}
+              </span>
               {cfgEnabled && cfgApiKey && (
                 <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[9.5px] text-emerald-300">
                   {cfgModel.slice(0, 14)}
@@ -251,7 +413,8 @@ export const AgentDrawer: React.FC = () => {
               )}
             </div>
             <div className="text-[10.5px] text-zinc-500">
-              {activeSkillIds.length > 0 ? `已挂载 ${activeSkillIds.length} 个外部 Skill` : '剧本拆解 · 提示词精修 · 画布搭流'}
+              {role?.tagline || '剧本拆解 · 提示词精修 · 画布搭流'}
+              {activeSkillIds.length > 0 ? ` · 已挂载 ${activeSkillIds.length} 个 Skill` : ''}
             </div>
           </div>
         </div>
@@ -267,8 +430,30 @@ export const AgentDrawer: React.FC = () => {
                   </div>
       </div>
 
+      {/* Agent 角色切换（对齐 LibTV 的多 Agent） */}
+      <div data-i18n="true" className="flex items-center gap-1 overflow-x-auto border-b border-white/[0.05] px-2.5 py-1.5">
+        <span className="shrink-0 pr-0.5 text-[10px] text-zinc-500">角色</span>
+        {agentRoles.map((r) => {
+          const on = r.id === agentId;
+          return (
+            <button
+              key={r.id}
+              type="button"
+              onClick={() => switchRole(r.id)}
+              title={`${r.name} · ${r.tagline}`}
+              className={`shrink-0 rounded-full border px-2 py-0.5 text-[10.5px] transition-colors ${
+                on ? 'border-sky-400/50 bg-sky-500/15 text-sky-200' : 'border-white/[0.07] bg-white/[0.02] text-zinc-400 hover:text-zinc-100'
+              }`}
+            >
+              <span className="mr-1 inline-block h-1.5 w-1.5 rounded-full align-middle" style={{ background: r.dot }} />
+              {r.short}
+            </button>
+          );
+        })}
+      </div>
+
       {/* 三分页标签栏 */}
-      <div className="flex items-center gap-1.5 border-b border-white/[0.07] px-3 py-2">
+      <div data-i18n="true" className="flex items-center gap-1.5 border-b border-white/[0.07] px-3 py-2">
         {([['chat', '创作对话'], ['skills', '技能 Skill'], ['llm', '大模型']] as const).map(([key, label]) => (
           <button
             key={key}
@@ -286,17 +471,64 @@ export const AgentDrawer: React.FC = () => {
       </div>
 
       {tab === 'llm' ? (
-        <div className="flex-1 overflow-y-auto p-4 text-[12px]">
-          <LLMConfigPanel />
+        <div className="flex-1 space-y-3 overflow-y-auto p-4 text-[12px]">
+          {/* 统一到设置页的「模型」分区，这里只保留状态摘要与跳转 */}
+          <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-3.5">
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-1.5 font-medium text-white">
+                <Sparkles className="h-3.5 w-3.5 text-sky-400" />
+                当前文本大模型
+              </span>
+              <span
+                className={`rounded px-1.5 py-0.5 text-[9.5px] ${
+                  llmConfig?.enabled ? 'bg-emerald-500/20 text-emerald-300' : 'bg-white/[0.08] text-zinc-400'
+                }`}
+              >
+                {llmConfig?.enabled ? '已启用' : '未启用（离线规则）'}
+              </span>
+            </div>
+            <div className="mt-2 space-y-1 text-[11px]">
+              <div className="flex justify-between gap-3">
+                <span className="shrink-0 text-zinc-500">服务商</span>
+                <span className="min-w-0 truncate text-right text-zinc-200">{llmConfig?.providerName || '未配置'}</span>
+              </div>
+              <div className="flex justify-between gap-3">
+                <span className="shrink-0 text-zinc-500">模型</span>
+                <span className="min-w-0 truncate text-right font-mono text-zinc-200">{llmConfig?.model || '—'}</span>
+              </div>
+              <div className="flex justify-between gap-3">
+                <span className="shrink-0 text-zinc-500">接口</span>
+                <span className="min-w-0 truncate text-right font-mono text-[10px] text-zinc-400">{llmConfig?.baseUrl || '—'}</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setHardwareModalOpen(true, 'llm')}
+              className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-xl bg-sky-500 px-3 py-1.5 text-[11.5px] font-semibold text-zinc-950 hover:bg-sky-400"
+            >
+              <Settings2 className="h-3.5 w-3.5" /> 在设置中切换供应商 / 模式 / 模型
+            </button>
+          </div>
+
+          <div className="rounded-2xl border border-white/[0.06] bg-black/20 p-3 text-[10.5px] leading-relaxed text-zinc-400">
+            设置页「模型」分区支持：供应商 → 模式（文本 / 视觉理解 / 生图 / 生视频）→ 模型 三级选择、
+            从服务商 /models 刷新真实可用列表、按供应商分别记住 API Key、以及内置 llama.cpp 引擎启停。
+            Key 只保存在本机，不会上传。
+          </div>
         </div>
       ) : tab === 'skills' ? (
-        <div className="flex-1 space-y-4 overflow-y-auto p-4 text-[12px]">
+        <div className="flex-1 space-y-3 overflow-y-auto p-4 text-[12px]">
           {/* Hot-Reload External skills/ folder */}
-          <div className="rounded-2xl border border-white/[0.08] bg-black/30 p-3.5 space-y-2.5">
+          <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-3.5 space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="flex items-center gap-1.5 font-medium text-white">
                 <ScrollText className="h-3.5 w-3.5 text-emerald-400" />
-                外部 skills/ 文件夹热加载 ({promptSkills.length})
+                技能库 ({promptSkills.length})
+                {activeSkillIds.length > 0 && (
+                  <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                    已启用 {activeSkillIds.length}
+                  </span>
+                )}
               </span>
               <div className="flex items-center gap-1">
                 <button
@@ -319,36 +551,112 @@ export const AgentDrawer: React.FC = () => {
                 </button>
               </div>
             </div>
+
+            {/* 搜索 */}
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3 w-3 -translate-y-1/2 text-zinc-500" />
+              <input
+                value={skillQuery}
+                onChange={(e) => setSkillQuery(e.target.value)}
+                placeholder="搜索技能名 / 用途"
+                className="w-full rounded-lg border border-white/[0.09] bg-white/[0.04] py-1.5 pl-7 pr-14 text-[11px] text-white outline-none placeholder:text-zinc-500 focus:border-emerald-400/60 select-text"
+              />
+              {skillQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSkillQuery('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-zinc-400 hover:text-white"
+                >
+                  清除
+                </button>
+              )}
+            </div>
+
             {skillsDir && (
               <div className="text-[10px] text-zinc-500 break-all select-text">
                 把 `.md` / `SKILL.md` / `.json` 直接放进：{skillsDir}
               </div>
             )}
-            <div className="space-y-1.5">
-              {promptSkills.map((sk) => {
-                const checked = activeSkillIds.includes(sk.id);
-                return (
-                  <label
-                    key={sk.id}
-                    className={`flex cursor-pointer items-start gap-2 rounded-xl border p-2 transition-colors ${
-                      checked ? 'border-emerald-400/40 bg-emerald-500/10' : 'border-white/[0.06] bg-white/[0.02] hover:bg-white/[0.05]'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => toggleAgentSkill(sk.id)}
-                      className="mt-0.5 accent-emerald-400"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-[11.5px] font-medium text-zinc-100">{sk.name}</div>
-                      <div className="line-clamp-1 text-[10px] text-zinc-400">{sk.description}</div>
-                    </div>
-                  </label>
-                );
-              })}
-            </div>
           </div>
+
+          {skillGroups.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-white/[0.1] px-3 py-6 text-center text-[11px] text-zinc-500">
+              没有匹配「{skillQuery}」的技能
+            </div>
+          ) : (
+            skillGroups.map(({ meta, items }) => {
+              const collapsed = collapsedCats.includes(meta.id);
+              const allOn = items.every((sk) => activeSkillIds.includes(sk.id));
+              const onCount = items.filter((sk) => activeSkillIds.includes(sk.id)).length;
+              return (
+                <div
+                  key={meta.id}
+                  className={`overflow-hidden rounded-xl border ${meta.border} ${meta.bg}`}
+                >
+                  <div className="flex items-center gap-1.5 px-2.5 py-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCollapsedCats((prev) =>
+                          prev.includes(meta.id) ? prev.filter((x) => x !== meta.id) : [...prev, meta.id]
+                        )
+                      }
+                      className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                    >
+                      {collapsed ? (
+                        <ChevronRight className="h-3 w-3 shrink-0 text-zinc-500" />
+                      ) : (
+                        <ChevronDown className="h-3 w-3 shrink-0 text-zinc-500" />
+                      )}
+                      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${meta.dot}`} />
+                      <span className={`shrink-0 text-[11.5px] font-medium ${meta.text}`}>{meta.label}</span>
+                      <span className="shrink-0 rounded bg-white/[0.06] px-1 text-[9.5px] text-zinc-400">
+                        {items.length}
+                      </span>
+                      <span className="truncate text-[10px] text-zinc-500">{meta.hint}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleCategorySkills(items)}
+                      title={allOn ? '取消该组全部技能' : '启用该组全部技能'}
+                      className="shrink-0 rounded px-1.5 py-0.5 text-[10px] text-zinc-400 hover:bg-white/[0.08] hover:text-white"
+                    >
+                      {allOn ? '清空' : onCount > 0 ? `全选(${onCount})` : '全选'}
+                    </button>
+                  </div>
+
+                  {!collapsed && (
+                    <div className="space-y-1.5 px-2 pb-2">
+                      {items.map((sk) => {
+                        const checked = activeSkillIds.includes(sk.id);
+                        return (
+                          <label
+                            key={sk.id}
+                            className={`flex cursor-pointer items-start gap-2 rounded-lg border p-2 transition-colors ${
+                              checked
+                                ? 'border-emerald-400/40 bg-emerald-500/10'
+                                : 'border-white/[0.06] bg-white/[0.02] hover:bg-white/[0.05]'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleAgentSkill(sk.id)}
+                              className="mt-0.5 accent-emerald-400"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-[11.5px] font-medium text-zinc-100">{sk.name}</div>
+                              <div className="line-clamp-1 text-[10px] text-zinc-400">{sk.description}</div>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
         </div>
       ) : (
         <>
@@ -383,6 +691,12 @@ export const AgentDrawer: React.FC = () => {
                 >
                   {m.text}
                 </div>
+                {m.meta && (
+                  <div className="mt-1 flex items-center gap-1 text-[9.5px] text-zinc-500">
+                    <span className={`h-1 w-1 rounded-full ${m.meta.startsWith('LLM') ? 'bg-sky-400' : 'bg-zinc-500'}`} />
+                    {m.meta}
+                  </div>
+                )}
                 {m.actions && m.actions.length > 0 && (
                   <div className="mt-2 flex w-[90%] flex-col gap-1.5">
                     {m.actions.map((act, idx) => (
@@ -390,10 +704,14 @@ export const AgentDrawer: React.FC = () => {
                         key={idx}
                         type="button"
                         onClick={() => executeAction(act)}
-                        className="flex items-center justify-center gap-1.5 rounded-xl border border-sky-400/40 bg-gradient-to-r from-sky-500/25 to-blue-500/25 px-3 py-2 text-[12px] font-medium text-sky-200 transition-all hover:from-sky-500/35 hover:to-blue-500/35 hover:text-white"
+                        className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-[12px] font-medium transition-all ${
+                          act.done
+                            ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-300/80 hover:bg-emerald-500/15'
+                            : 'border-sky-400/40 bg-gradient-to-r from-sky-500/25 to-blue-500/25 text-sky-200 hover:from-sky-500/35 hover:to-blue-500/35 hover:text-white'
+                        }`}
                       >
-                        <Wand2 className="h-3.5 w-3.5" />
-                        <span>{act.label}</span>
+                        {act.done ? <CheckCircle2 className="h-3.5 w-3.5" /> : <Wand2 className="h-3.5 w-3.5" />}
+                        <span>{act.done ? `${act.label} · 已放到画布` : act.label}</span>
                       </button>
                     ))}
                   </div>
@@ -443,6 +761,7 @@ export const AgentDrawer: React.FC = () => {
 
           {/* Input（对齐参考图：左侧快捷功能/技能，右侧模型选择器 + 发送） */}
           <form
+            data-i18n="true"
             onSubmit={(e) => {
               e.preventDefault();
               send();
@@ -501,6 +820,47 @@ export const AgentDrawer: React.FC = () => {
             </button>
           </form>
         </>
+      )}
+
+      {createPortal(
+        <PipelinePreviewModal
+          open={Boolean(pipelinePreview)}
+          story={pipelinePreview?.story || ''}
+          title={pipelinePreview?.title}
+          shots={pipelinePreview?.shots || []}
+          regenerating={regeneratingPreview}
+          onRegenerate={async (shotCount, durationSec) => {
+            if (!pipelinePreview) return;
+            setRegeneratingPreview(true);
+            try {
+              const res = await api.breakdownScript({
+                story: pipelinePreview.story,
+                targetDurationSec: durationSec,
+                shotCount,
+              });
+              const shots = (res.shots || []) as unknown as ScriptShot[];
+              if (!shots.length) throw new Error('重排返回空分镜');
+              setPipelinePreview({ story: pipelinePreview.story, shots, title: res.title });
+              pushToast(`已按 ${shots.length} 镜头 / 约 ${res.totalDurationSec}s 重排`, 'success');
+            } catch (err) {
+              pushToast(`重排失败：${(err as Error).message}`, 'error');
+            } finally {
+              setRegeneratingPreview(false);
+            }
+          }}
+          onCancel={() => setPipelinePreview(null)}
+          onConfirm={() => {
+            if (!pipelinePreview) return;
+            try {
+              spawnStoryboardPipeline(pipelinePreview.story, pipelinePreview.shots);
+              pushToast(`已按预览搭建 ${pipelinePreview.shots.length} 镜头流水线`, 'success');
+            } catch (err) {
+              pushToast(`搭建失败：${(err as Error).message}`, 'error');
+            }
+            setPipelinePreview(null);
+          }}
+        />,
+        document.body
       )}
     </div>
   );

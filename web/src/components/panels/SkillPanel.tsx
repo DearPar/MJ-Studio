@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   X,
   Upload,
@@ -11,10 +11,13 @@ import {
   Trash2,
   Check,
   Sliders,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react';
 import type { CanvasNode, PromptSkillItem } from '../../types/canvas';
 import { useStudioStore } from '../../store/studioStore';
 import { api } from '../../services/api';
+import { groupSkills, SKILL_CATEGORIES, OTHER_CATEGORY, withCategory } from '../../utils/skillGroups';
 
 interface Props {
   node: CanvasNode;
@@ -60,10 +63,18 @@ export const SkillPanel: React.FC<Props> = ({ node, onClose }) => {
   const fileRef = useRef<HTMLInputElement>(null);
   const folderRef = useRef<HTMLInputElement>(null);
 
+  // 技能按分组归类展示（画质 / 结构 / 一致性 / 参考 / 音效 / 风格 / 未分组）
+  const groupedSkills = useMemo(() => groupSkills(promptSkills), [promptSkills]);
+  const [collapsedCats, setCollapsedCats] = useState<string[]>([]);
+  const [categoryDraft, setCategoryDraft] = useState<string>(
+    () => promptSkills.find((s) => s.id === sd.skillId)?.category || 'other'
+  );
+
   const applySkillItem = (sk: PromptSkillItem) => {
     setNameDraft(sk.name);
     setFilenameDraft(sk.filename);
     setContentDraft(sk.raw);
+    setCategoryDraft(sk.category || 'other');
     updateNode(node.id, {
       title: `Skill · ${sk.name.slice(0, 14)}`,
       skillData: {
@@ -127,7 +138,7 @@ export const SkillPanel: React.FC<Props> = ({ node, onClose }) => {
       const { skill } = await api.savePromptSkill({
         filename: filenameDraft.trim() || `${nameDraft.trim() || 'custom_skill'}.md`,
         name: nameDraft.trim() || '自定义 Skill',
-        content: contentDraft,
+        content: withCategory(contentDraft, categoryDraft),
       });
       await refreshPromptSkills();
       applySkillItem(skill);
@@ -254,47 +265,73 @@ export const SkillPanel: React.FC<Props> = ({ node, onClose }) => {
               </div>
             )}
 
-            <div className="flex-1 space-y-1.5 overflow-y-auto p-2.5">
-              {promptSkills.map((sk) => {
-                const active = sd.skillId === sk.id || filenameDraft === sk.filename;
+            <div className="flex-1 space-y-2 overflow-y-auto p-2.5">
+              {groupedSkills.map(({ meta, items }) => {
+                const collapsed = collapsedCats.includes(meta.id);
                 return (
-                  <div
-                    key={sk.id}
-                    onClick={() => applySkillItem(sk)}
-                    className={`group cursor-pointer rounded-xl border p-2.5 transition-all ${
-                      active
-                        ? 'border-emerald-400/55 bg-emerald-500/12'
-                        : 'border-white/[0.06] bg-white/[0.02] hover:border-white/[0.15] hover:bg-white/[0.05]'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-1.5">
-                      <div className="min-w-0">
-                        <div className="truncate text-[12px] font-medium text-zinc-100">{sk.name}</div>
-                        <div className="mt-0.5 truncate text-[10px] text-zinc-500">{sk.filename}</div>
-                      </div>
-                      <button
-                        type="button"
-                        title="删除 Skill 文件"
-                        onClick={async (e) => {
-                          e.stopPropagation();
-                          await api.deletePromptSkill(sk.id);
-                          await refreshPromptSkills();
-                          pushToast(`已删除 ${sk.filename}`, 'info');
-                        }}
-                        className="rounded p-1 text-zinc-500 opacity-0 group-hover:opacity-100 hover:bg-rose-500/15 hover:text-rose-400"
-                      >
-                        <Trash2 className="h-3 w-3" />
-                      </button>
-                    </div>
-                    <div className="mt-1 line-clamp-2 text-[10.5px] text-zinc-400">{sk.description}</div>
-                    <div className="mt-1.5 flex flex-wrap gap-1">
-                      {sk.lora && (
-                        <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[9.5px] text-sky-300">LoRA</span>
+                  <div key={meta.id} className="space-y-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCollapsedCats((prev) =>
+                          prev.includes(meta.id) ? prev.filter((x) => x !== meta.id) : [...prev, meta.id]
+                        )
+                      }
+                      className="sticky top-0 z-10 flex w-full items-center gap-1.5 rounded-md bg-[#131315]/95 px-1 py-1 text-left backdrop-blur"
+                    >
+                      {collapsed ? (
+                        <ChevronRight className="h-3 w-3 shrink-0 text-zinc-500" />
+                      ) : (
+                        <ChevronDown className="h-3 w-3 shrink-0 text-zinc-500" />
                       )}
-                      {sk.promptPrefix && (
-                        <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9.5px] text-emerald-300">提示词注入</span>
-                      )}
-                    </div>
+                      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${meta.dot}`} />
+                      <span className={`text-[11px] font-medium ${meta.text}`}>{meta.label}</span>
+                      <span className="rounded bg-white/[0.08] px-1 text-[9.5px] text-zinc-400">{items.length}</span>
+                    </button>
+                    {!collapsed &&
+                      items.map((sk) => {
+                        const active = sd.skillId === sk.id || filenameDraft === sk.filename;
+                        return (
+                          <div
+                            key={sk.id}
+                            onClick={() => applySkillItem(sk)}
+                            className={`group cursor-pointer rounded-xl border p-2.5 transition-all ${
+                              active
+                                ? 'border-emerald-400/55 bg-emerald-500/12'
+                                : 'border-white/[0.06] bg-white/[0.02] hover:border-white/[0.15] hover:bg-white/[0.05]'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-1.5">
+                              <div className="min-w-0">
+                                <div className="truncate text-[12px] font-medium text-zinc-100">{sk.name}</div>
+                                <div className="mt-0.5 truncate text-[10px] text-zinc-500">{sk.filename}</div>
+                              </div>
+                              <button
+                                type="button"
+                                title="删除 Skill 文件"
+                                onClick={async (e) => {
+                                  e.stopPropagation();
+                                  await api.deletePromptSkill(sk.id);
+                                  await refreshPromptSkills();
+                                  pushToast(`已删除 ${sk.filename}`, 'info');
+                                }}
+                                className="rounded p-1 text-zinc-500 opacity-0 group-hover:opacity-100 hover:bg-rose-500/15 hover:text-rose-400"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            </div>
+                            <div className="mt-1 line-clamp-2 text-[10.5px] text-zinc-400">{sk.description}</div>
+                            <div className="mt-1.5 flex flex-wrap gap-1">
+                              {sk.lora && (
+                                <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[9.5px] text-sky-300">LoRA</span>
+                              )}
+                              {sk.promptPrefix && (
+                                <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9.5px] text-emerald-300">提示词注入</span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
                   </div>
                 );
               })}
@@ -303,7 +340,7 @@ export const SkillPanel: React.FC<Props> = ({ node, onClose }) => {
 
           {/* Right Markdown / Parameter Editor */}
           <div className="flex min-w-0 flex-1 flex-col p-4">
-            <div className="mb-3 grid grid-cols-2 gap-3">
+            <div className="mb-3 grid grid-cols-[1fr_1fr_150px] gap-3">
               <div>
                 <label className="mb-1 block text-[11px] text-zinc-400">Skill 名称</label>
                 <input
@@ -319,6 +356,20 @@ export const SkillPanel: React.FC<Props> = ({ node, onClose }) => {
                   onChange={(e) => setFilenameDraft(e.target.value)}
                   className="w-full rounded-xl border border-white/[0.09] bg-black/35 px-3 py-1.5 text-[12.5px] text-zinc-200 outline-none focus:border-emerald-400/60 select-text"
                 />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] text-zinc-400">所属分组（保存时写回文件）</label>
+                <select
+                  value={categoryDraft}
+                  onChange={(e) => setCategoryDraft(e.target.value)}
+                  className="w-full rounded-xl border border-white/[0.09] bg-black/35 px-2.5 py-1.5 text-[12.5px] text-zinc-100 outline-none focus:border-emerald-400/60"
+                >
+                  {[...SKILL_CATEGORIES, OTHER_CATEGORY].map((c) => (
+                    <option key={c.id} value={c.id} className="bg-[#161618]">
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
 

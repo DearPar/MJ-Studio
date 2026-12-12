@@ -12,6 +12,14 @@ web/dist/
 /server/data/
 *.log
 
+# ---- 一键安装的运行依赖（ffmpeg / Python / ComfyUI，体积大且按平台区分） ----
+/deps/
+
+# ---- 安装包产物（packaging/dist 与运行时缓存） ----
+/packaging/.cache/
+/packaging/.stage/
+/packaging/dist/
+
 # ---- Local Machine Secrets & Drive-Specific Config ----
 .env
 .env.local
@@ -31,3 +39,7 @@ desktop.ini
 .idea/
 *.tmp
 _tmp_*
+
+# ---- 本地视觉核对截图与临时验证产物（CDP / 冒烟脚本产物） ----
+ops/shots/
+ops/tmp/

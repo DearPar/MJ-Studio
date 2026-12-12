@@ -57,7 +57,7 @@ export const BottomToolbar: React.FC<Props> = ({ onFitView }) => {
   const isWideDrawer = activeSidebarTab === 'assets' && sidebarExpanded;
 
   return (
-    <>
+    <div data-i18n="true">
       {/* Bottom-left minimal LibTV floating toolbar (smoothly clears left drawer & bottom editor dock) */}
       <div
         onMouseDown={(e) => e.stopPropagation()}
@@ -195,6 +195,6 @@ export const BottomToolbar: React.FC<Props> = ({ onFitView }) => {
         <span className="agent-orb h-5 w-5" />
         <span>创作Agent</span>
       </button>
-    </>
+    </div>
   );
 };

@@ -1,6 +1,7 @@
 ---
 name: 国风动漫与水墨仙侠 Skill
 description: 强化新国风电影动画质感、精致线条光影、工笔水墨云雾与衣袂流光物理动态
+category: style
 targets: t2i, edit, t2v, i2v, flf2v, ref2va, script
 prompt_prefix: High-end Chinese animated film aesthetic, refined ink-wash and cel-shaded lighting,
 prompt_suffix: flowing silk garments with ethereal particle trails, jade and gold accents, misty mountain atmosphere, razor-sharp clean line art, dramatic backlighting

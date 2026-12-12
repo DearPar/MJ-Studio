@@ -43,13 +43,17 @@ import {
   testLlmConnection,
 } from './scriptEngine.js';
 import { getStatus as getLocalEngineStatus, startEngine, stopEngine } from './localEngine.js';
+import { getCatalog as getModelCatalog, downloadModel, activateModel, removeModel } from './modelHub.js';
+import { detectAll, startInstall, getJob as getDepJob } from './depInstaller.js';
+import { writeScriptLlm, buildStoryboard } from './storyboardEngine.js';
+import { listAgentRoles } from './agents.js';
 import { synthesizeVoiceover, synthesizeBatchVoiceover, TTS_VOICES } from './ttsService.js';
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PYTHON_EXE = STUDIO_CONFIG.pythonExe;
 
-const DATA_DIR = path.join(PROJECT_ROOT, 'server', 'data');
+const DATA_DIR = process.env.STUDIO_DATA_DIR?.trim() || path.join(PROJECT_ROOT, 'server', 'data');
 const SKILLS_DIR = path.join(PROJECT_ROOT, 'skills');
 const WORKFLOWS_DIR = path.join(PROJECT_ROOT, 'workflows');
 const WEB_DIST_DIR = path.join(PROJECT_ROOT, 'web', 'dist');
@@ -91,7 +95,7 @@ const skillUpload = multer({
 const LORA_MODELS_DIR =
   STUDIO_CONFIG.modelsRoot && fs.existsSync(path.join(STUDIO_CONFIG.modelsRoot, 'loras'))
     ? path.join(STUDIO_CONFIG.modelsRoot, 'loras')
-    : path.join(PROJECT_ROOT, 'data', 'loras');
+    : path.join(DATA_DIR, 'loras');
 fs.mkdirSync(LORA_MODELS_DIR, { recursive: true });
 
 const loraUpload = multer({
@@ -111,7 +115,7 @@ const MODELS_BASE_DIR =
     ? STUDIO_CONFIG.modelsRoot
     : STUDIO_CONFIG.comfyDir
       ? path.join(STUDIO_CONFIG.comfyDir, 'models')
-      : path.join(PROJECT_ROOT, 'data', 'models');
+      : path.join(DATA_DIR, 'models');
 
 const workflowModelUpload = multer({
   storage: multer.diskStorage({
@@ -134,6 +138,19 @@ const workflowModelUpload = multer({
 // Static serving for media & exports
 app.use('/media', express.static(assetStore.mediaDir));
 app.use('/exports', express.static(assetStore.exportsDir));
+
+// busboy 默认按 latin1 解析 multipart 的 filename，中文名会变成 mojibake（如 视频.mp4 -> è§é¢.mp4）
+const decodeUploadName = (name = '') => {
+  const raw = String(name || '');
+  if (!raw || !/[\u0080-\u00ff]/.test(raw) || /[\u4e00-\u9fa5]/.test(raw)) return raw;
+  try {
+    const repaired = Buffer.from(raw, 'latin1').toString('utf8');
+    if (repaired && !repaired.includes('\uFFFD') && repaired !== raw) return repaired;
+  } catch {
+    /* 保持原样 */
+  }
+  return raw;
+};
 
 // Multer storage for uploads
 const upload = multer({
@@ -477,7 +494,7 @@ app.post('/api/comfy/interrupt', async (req, res) => {
 });
 
 // ---- Desktop App Runtime Logs & Safe Full Shutdown ----
-const LOGS_DIR = path.join(PROJECT_ROOT, 'data', 'logs');
+const LOGS_DIR = path.join(DATA_DIR, 'logs');
 function readLogTail(filePath, maxLines = 120) {
   try {
     if (!fs.existsSync(filePath)) return '';
@@ -494,6 +511,219 @@ app.get('/api/system/logs', (_req, res) => {
     logsDir: LOGS_DIR,
     comfyLog: readLogTail(path.join(LOGS_DIR, 'comfyui.log'), 120),
     studioLog: readLogTail(path.join(LOGS_DIR, 'studio.log'), 120),
+  });
+});
+
+// ---- 数据/缓存目录查询与切换（写 .env，重启生效） ----
+const ENV_PATH = path.join(PROJECT_ROOT, '.env');
+
+function readEnvValue(key) {
+  try {
+    const raw = fs.readFileSync(ENV_PATH, 'utf8').replace(/^\uFEFF/, '');
+    for (const line of raw.split(/\r?\n/)) {
+      const t = line.trim();
+      if (!t || t.startsWith('#')) continue;
+      const eq = t.indexOf('=');
+      if (eq <= 0) continue;
+      if (t.slice(0, eq).trim() === key) {
+        return t.slice(eq + 1).trim().replace(/^["']|["']$/g, '');
+      }
+    }
+  } catch {
+    /* 无 .env 属正常 */
+  }
+  return '';
+}
+
+function writeEnvValue(key, value) {
+  let lines = [];
+  try {
+    lines = fs.readFileSync(ENV_PATH, 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/);
+  } catch {
+    lines = [];
+  }
+  const out = [];
+  let hit = false;
+  for (const line of lines) {
+    const t = line.trim();
+    if (!t.startsWith('#') && t.includes('=')) {
+      const eq = t.indexOf('=');
+      if (t.slice(0, eq).trim() === key) {
+        out.push(`${key}=${value}`);
+        hit = true;
+        continue;
+      }
+    }
+    out.push(line);
+  }
+  if (!hit) out.push(`${key}=${value}`);
+  fs.mkdirSync(path.dirname(ENV_PATH), { recursive: true });
+  try {
+    fs.writeFileSync(ENV_PATH, out.join('\n').replace(/\n{3,}/g, '\n\n'), 'utf8');
+  } catch (err) {
+    // 装到 Program Files 时安装目录只读：不中断，提示用户在数据目录的 .env 里手工补一行
+    console.warn(`[Studio] 无法写入 ${ENV_PATH}（${err.code || err.message}）；请手工设置 ${key}=${value}`);
+  }
+}
+
+app.get('/api/system/paths', (_req, res) => {
+  res.json({
+    dataDir: DATA_DIR,
+    mediaDir: assetStore.mediaDir,
+    exportsDir: assetStore.exportsDir,
+    envDataDir: readEnvValue('STUDIO_DATA_DIR'),
+    defaultDataDir: path.join(PROJECT_ROOT, 'server', 'data'),
+    platform: process.platform,
+  });
+});
+
+app.post('/api/system/paths', (req, res) => {
+  const raw = String(req.body?.dataDir || '').trim();
+  if (!raw) return res.status(400).json({ error: '请填写目录路径' });
+  const target = path.resolve(raw);
+  if (target.length < 4) return res.status(400).json({ error: '路径太短，已拒绝' });
+  try {
+    fs.mkdirSync(target, { recursive: true });
+    // 可写性检查（建一个临时文件再删）
+    const probe = path.join(target, `.write-test-${Date.now()}`);
+    fs.writeFileSync(probe, 'ok');
+    fs.rmSync(probe, { force: true });
+  } catch (err) {
+    return res.status(400).json({ error: `目录不可写：${err.message}` });
+  }
+  try {
+    writeEnvValue('STUDIO_DATA_DIR', target.replace(/\\/g, '/'));
+  } catch (err) {
+    return res.status(500).json({ error: `写入 .env 失败：${err.message}` });
+  }
+  res.json({ ok: true, saved: target, current: DATA_DIR, requiresRestart: target !== DATA_DIR });
+});
+
+// ---- MCP 预留配置（仅保存，不建立连接；后续自行接入） ----
+app.get('/api/mcp/config', (_req, res) => {
+  res.json({ config: assetStore.getMcpConfig() });
+});
+
+app.post('/api/mcp/config', (req, res) => {
+  res.json({ config: assetStore.saveMcpConfig(req.body || {}) });
+});
+
+// ---- 运行依赖一键安装（ffmpeg / Python / ComfyUI） ----
+app.get('/api/deps/status', async (_req, res) => {
+  try {
+    res.json(await detectAll());
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/deps/install', (req, res) => {
+  try {
+    const dep = String(req.body?.dep || '').trim();
+    const job = startInstall(dep, { torchCuda: Boolean(req.body?.torchCuda) });
+    res.json({ ok: true, jobId: job.id, dep });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.get('/api/deps/job/:id', (req, res) => {
+  const job = getDepJob(req.params.id);
+  if (!job) return res.status(404).json({ error: '任务不存在或已过期' });
+  res.json(job);
+});
+
+// ---- 系统信息 / 缓存审计（设置页「缓存」「关于」分区使用） ----
+function dirStats(dir) {
+  let count = 0;
+  let bytes = 0;
+  if (!fs.existsSync(dir)) return { count, bytes };
+  for (const f of fs.readdirSync(dir)) {
+    try {
+      const st = fs.statSync(path.join(dir, f));
+      if (st.isFile()) {
+        count += 1;
+        bytes += st.size;
+      }
+    } catch {
+      /* 忽略不可读项 */
+    }
+  }
+  return { count, bytes };
+}
+
+// 只统计「media 目录里没有任何资产 / 画布节点引用」的文件，绝不触碰 exports 与用户目录
+function collectMediaOrphans() {
+  const dir = assetStore.mediaDir;
+  if (!fs.existsSync(dir)) return [];
+  const dbText = JSON.stringify(assetStore.db || {});
+  return fs
+    .readdirSync(dir)
+    .filter((f) => !dbText.includes(f))
+    .map((f) => {
+      try {
+        return { name: f, bytes: fs.statSync(path.join(dir, f)).size };
+      } catch {
+        return null;
+      }
+    })
+    .filter(Boolean);
+}
+
+app.get('/api/system/info', (_req, res) => {
+  const media = dirStats(assetStore.mediaDir);
+  const exportsStat = dirStats(assetStore.exportsDir);
+  const orphans = collectMediaOrphans();
+  let appVersion = '1.1.0';
+  try {
+    appVersion = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8')).version || appVersion;
+  } catch {
+    /* 使用默认版本号 */
+  }
+  res.json({
+    ok: true,
+    appVersion,
+    dataDir: assetStore.dataDir,
+    mediaDir: assetStore.mediaDir,
+    exportsDir: assetStore.exportsDir,
+    logsDir: LOGS_DIR,
+    media: { ...media, mb: Number((media.bytes / 1048576).toFixed(1)) },
+    exports: { ...exportsStat, mb: Number((exportsStat.bytes / 1048576).toFixed(1)) },
+    assets: assetStore.db.assets?.length || 0,
+    orphan: {
+      count: orphans.length,
+      mb: Number((orphans.reduce((n, o) => n + o.bytes, 0) / 1048576).toFixed(1)),
+      files: orphans.sort((a, b) => b.bytes - a.bytes).slice(0, 200).map((o) => ({ name: o.name, mb: Number((o.bytes / 1048576).toFixed(2)) })),
+    },
+    node: process.version,
+    platform: `${process.platform}-${process.arch}`,
+    uptimeSec: Math.round(process.uptime()),
+  });
+});
+
+app.post('/api/system/cache/clean', (req, res) => {
+  const requested = Array.isArray(req.body?.files) ? req.body.files : [];
+  // 服务端二次校验：只允许删除当前仍处于孤儿状态的文件，路径仅取 basename
+  const stillOrphan = new Set(collectMediaOrphans().map((o) => o.name));
+  const deleted = [];
+  let freedBytes = 0;
+  for (const raw of requested) {
+    const name = path.basename(String(raw || ''));
+    if (!name || !stillOrphan.has(name)) continue;
+    try {
+      const full = path.join(assetStore.mediaDir, name);
+      const size = fs.statSync(full).size;
+      fs.unlinkSync(full);
+      deleted.push(name);
+      freedBytes += size;
+    } catch {
+      /* 单个失败不影响其它 */
+    }
+  }
+  res.json({
+    deleted,
+    freedMB: Number((freedBytes / 1048576).toFixed(1)),
+    remaining: collectMediaOrphans().length,
   });
 });
 
@@ -768,9 +998,10 @@ app.post('/api/estimate-vram', (req, res) => {
 app.post('/api/upload', upload.single('file'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: '缺少上传文件' });
+    const originalName = decodeUploadName(req.file.originalname);
     const url = `/media/${req.file.filename}`;
     const mime = req.file.mimetype || '';
-    const ext = path.extname(req.file.originalname).toLowerCase();
+    const ext = path.extname(originalName).toLowerCase();
     const type = mime.startsWith('video/') || /\.(mp4|mov|webm|mkv)$/.test(ext)
       ? 'video'
       : mime.startsWith('audio/') || /\.(mp3|wav|flac|ogg|m4a)$/.test(ext)
@@ -789,7 +1020,7 @@ app.post('/api/upload', upload.single('file'), async (req, res) => {
     }
 
     const asset = assetStore.addAsset({
-      name: req.file.originalname,
+      name: originalName,
       type,
       url,
       source: 'upload',
@@ -1033,6 +1264,42 @@ function getActiveAgentSkills() {
   const all = skillManager.listSkills();
   return all.filter((s) => ids.includes(s.id));
 }
+
+// ---- 大模型写剧本 / 分镜表 + 资产抽取（本地 LLM） ----
+app.post('/api/script/write', async (req, res) => {
+  try {
+    const cfg = assetStore.getLlmConfig();
+    if (!cfg || !cfg.enabled || !cfg.model) {
+      return res.status(400).json({ error: '尚未启用大模型：请先在 设置 → 模型 → 大模型 选择本地或远程模型' });
+    }
+    const result = await writeScriptLlm({
+      idea: req.body && req.body.idea ? req.body.idea : '',
+      durationSec: Number(req.body && req.body.durationSec) || 60,
+      styleHint: req.body && req.body.styleHint ? req.body.styleHint : '',
+      llmConfig: cfg,
+      activeSkills: getActiveAgentSkills(),
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/script/storyboard', async (req, res) => {
+  try {
+    const cfg = assetStore.getLlmConfig();
+    const result = await buildStoryboard({
+      story: req.body && req.body.story ? req.body.story : '',
+      shotCount: Number(req.body && req.body.shotCount) || 6,
+      targetDurationSec: Number(req.body && req.body.targetDurationSec) || 60,
+      llmConfig: cfg && cfg.enabled ? cfg : null,
+      activeSkills: getActiveAgentSkills(),
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
 
 app.post('/api/script/breakdown', async (req, res) => {
   const result = await breakdownScript({
@@ -1354,6 +1621,11 @@ app.post('/api/agent/chat', async (req, res) => {
   );
 });
 
+// ---- 创作 Agent 角色目录（总导演 / 编剧 / 分镜师 / 提示词 / 剪辑 / 技能助手） ----
+app.get('/api/agent/roles', (_req, res) => {
+  res.json({ roles: listAgentRoles() });
+});
+
 // ---- Hot-Reload External Prompt/Generation Skills (`skills/*.md|txt|json`) & Custom LLM API ----
 app.get('/api/prompt-skills', (_req, res) => {
   res.json({ skillsDir: SKILLS_DIR, skills: skillManager.listSkills() });
@@ -1485,8 +1757,8 @@ app.get('/api/llm/local-models', async (_req, res) => {
 });
 
 // ---- 内置推理引擎（llama.cpp）：状态 / 启动 / 停止 ----
-app.get('/api/local-engine/status', (_req, res) => {
-  res.json(getLocalEngineStatus());
+app.get('/api/local-engine/status', async (_req, res) => {
+  res.json(await getLocalEngineStatus());
 });
 
 app.post('/api/local-engine/start', async (req, res) => {
@@ -1499,9 +1771,69 @@ app.post('/api/local-engine/stop', (_req, res) => {
   res.json({ ok: true, status: getLocalEngineStatus() });
 });
 
+// ---- 模型中心：国内镜像直下 + 多模型切换 ----
+app.get('/api/models', (_req, res) => {
+  res.json(getModelCatalog());
+});
+
+app.post('/api/models/download', (req, res) => {
+  try {
+    res.json(downloadModel(String(req.body?.id || '')));
+  } catch (err) {
+    res.status(400).json({ error: String(err?.message || err) });
+  }
+});
+
+app.post('/api/models/activate', async (req, res) => {
+  try {
+    res.json(await activateModel(String(req.body?.id || '')));
+  } catch (err) {
+    res.status(400).json({ error: String(err?.message || err) });
+  }
+});
+
+app.delete('/api/models/:id', (req, res) => {
+  try {
+    res.json(removeModel(String(req.params.id || '')));
+  } catch (err) {
+    res.status(400).json({ error: String(err?.message || err) });
+  }
+});
+
 app.post('/api/llm/test', async (req, res) => {
   const cfg = req.body && Object.keys(req.body).length > 0 ? req.body : assetStore.getLlmConfig();
   res.json(await testLlmConnection(cfg));
+});
+
+// ---- 拉取服务商模型列表（设置页「刷新模型列表」） ----
+app.post('/api/llm/models', async (req, res) => {
+  const { baseUrl = '', apiKey = '', protocol = 'openai' } = req.body || {};
+  const base = String(baseUrl || '').trim().replace(/\/+$/, '');
+  if (!base) return res.status(400).json({ error: '缺少 baseUrl' });
+  const isLocal = /^(https?:\/\/)?(127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\])/i.test(base);
+  if (!isLocal && !apiKey) return res.status(400).json({ error: '该服务商需要 API Key' });
+
+  const headers = protocol === 'anthropic' ? { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' } : {};
+  if (protocol !== 'anthropic' && apiKey) headers.Authorization = `Bearer ${apiKey}`;
+
+  const url = protocol === 'anthropic' ? `${base}/v1/models` : `${base}/models`;
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 8000);
+    const r = await fetch(url, { headers, signal: ctrl.signal });
+    clearTimeout(timer);
+    if (!r.ok) {
+      return res.status(502).json({ error: `服务商返回 HTTP ${r.status}（${url}）` });
+    }
+    const data = await r.json();
+    const ids = (data.data || data.models || [])
+      .map((m) => m.id || m.name || m.model)
+      .filter(Boolean)
+      .map(String);
+    res.json({ models: Array.from(new Set(ids)), url });
+  } catch (err) {
+    res.status(502).json({ error: `拉取模型列表失败：${err.message}` });
+  }
 });
 
 // ---- Persistent Assets, Characters, Skills & Canvas Project ----
@@ -1561,11 +1893,26 @@ app.delete('/api/characters/:id', (req, res) => {
 });
 
 app.get('/api/project', (_req, res) => {
-  res.json({ project: assetStore.getProject() });
+  res.json({ project: assetStore.getProject(), revision: assetStore.getProjectRevision() });
 });
 
 app.post('/api/project', (req, res) => {
-  res.json({ project: assetStore.saveProject(req.body || {}) });
+  const body = req.body || {};
+  const { baseRevision, ...project } = body;
+  try {
+    const saved = assetStore.saveProject(project, { baseRevision });
+    res.json({ project: saved, revision: assetStore.getProjectRevision() });
+  } catch (err) {
+    if (err.code === 'PROJECT_CONFLICT') {
+      return res.status(409).json({
+        error: 'conflict',
+        message: '项目已在其他窗口被更新，请刷新后再保存',
+        project: err.current,
+        revision: err.revision,
+      });
+    }
+    throw err;
+  }
 });
 
 // Serve built frontend in production
