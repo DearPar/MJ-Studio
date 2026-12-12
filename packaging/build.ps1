@@ -3,8 +3,8 @@
   AI短片/漫剧工作台 打包构建（便携 zip + Windows 安装程序）
 
   产物（packaging/dist/）：
-    Qiyu-Studio-Setup-arm64-v1.1.0.exe     安装程序（桌面直接生成 AI短片·漫剧工作台.exe）
-    Qiyu-Studio-Setup-x64-v1.1.0.exe       安装程序
+    AI-Studio-Setup-arm64-v1.1.0.exe     安装程序（桌面直接生成 AI短片·漫剧工作台.exe）
+    AI-Studio-Setup-x64-v1.1.0.exe       安装程序
     Qiyu-Studio-Windows-ARM64-v1.1.0.zip   便携版
     Qiyu-Studio-Windows-x64-v1.1.0.zip     便携版
     Qiyu-Studio-macOS-AppleSilicon-v1.1.0.zip
@@ -311,7 +311,7 @@ function Build-Installer([string]$StageRootDir, [string]$Target, [string]$Label)
 
   $arch = if ($Target -eq 'win-arm64') { 'arm64' } else { 'x64' }
   $suffix = if ($TestMode) { '-test' } else { '' }
-  $outFile = Join-Path $Dist ("Qiyu-Studio-Setup-$arch-v$Version$suffix.exe")
+  $outFile = Join-Path $Dist ("AI-Studio-Setup-$arch-v$Version$suffix.exe")
   if (Test-Path $outFile) { Remove-Item $outFile -Force }
 
   $mkArgs = @(

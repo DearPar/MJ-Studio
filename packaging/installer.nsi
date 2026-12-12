@@ -28,7 +28,7 @@ Unicode true
   !define APP_ARCH "arm64"
 !endif
 !ifndef OUT_FILE
-  !define OUT_FILE "dist\Qiyu-Studio-Setup-${APP_ARCH}-v${APP_VERSION}.exe"
+  !define OUT_FILE "dist\AI-Studio-Setup-${APP_ARCH}-v${APP_VERSION}.exe"
 !endif
 !ifndef PROJ_ROOT
   !define PROJ_ROOT ".."

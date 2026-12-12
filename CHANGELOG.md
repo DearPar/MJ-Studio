@@ -12,8 +12,8 @@
 ### 新增
 
 - **Windows 安装程序**（NSIS，含桌面 exe 启动器与卸载）：
-  - `Qiyu-Studio-Setup-arm64-v1.1.1.exe`（约 115 MB）— Windows 11 ARM64
-  - `Qiyu-Studio-Setup-x64-v1.1.1.exe`（约 98 MB）— Windows x64
+  - `AI-Studio-Setup-arm64-v1.1.1.exe`（约 115 MB）— Windows 11 ARM64
+  - `AI-Studio-Setup-x64-v1.1.1.exe`（约 98 MB）— Windows x64
   - 安装到 `Program Files` 后首次启动即可用；未打包模型权重，缺什么在设置页点一下装
 - 版本号统一到 `1.1.1`（`package.json` / NSIS `APP_VERSION` / README 徽章 / tag 一致）
 

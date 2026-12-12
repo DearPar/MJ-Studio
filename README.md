@@ -203,11 +203,12 @@ v1.1.0 的主线能力。四个动作串起一部片子的全部工序：
 
 | 你的机器 | 下载 | 说明 |
 |---|---|---|
-| Windows 11 **ARM64**（骁龙 X / RTX Spark 等） | `Qiyu-Studio-Setup-arm64-v1.1.1.exe` | 装完桌面直接双击启动，免 Node / npm |
-| Windows **x64**（Intel / AMD） | `Qiyu-Studio-Setup-x64-v1.1.1.exe` | 同上；ComfyUI 建议跑在 WSL2 或本机 Python |
-| 想连模型一起自动装好 | `MJ-Studio-ARM64-Installer.zip` | 旧版 7 阶段安装器：预检 → WSL → PyTorch → ComfyUI → 模型 → 工作台 → 校验，中断可续跑 |
+| Windows 11 **ARM64**（骁龙 X / RTX Spark 等） | `AI-Studio-Setup-arm64-v1.1.1.exe` | 115 MB · 装完桌面直接双击启动，免 Node / npm |
+| Windows **x64 / x86**（Intel / AMD） | `AI-Studio-Setup-x64-v1.1.1.exe` | 98 MB · 同上；ComfyUI 建议跑在 WSL2 或本机 Python |
+| 想连 ComfyUI + 模型一起装好（**仅 ARM64**） | `MJ-Studio-ARM64-Installer-v1.1.0.zip` | 124 MB · 7 阶段全家桶：预检 → WSL → PyTorch → ComfyUI → 模型 → 工作台 → 校验，中断可续跑 |
 
-> 安装程序**不含模型权重**（H3 套件 42.5GB、万相 14B 约 56.8GB），首次启动后在「设置 → 模型 → 生成引擎与工作流」里一键补齐；已手动跑着 ComfyUI 的，界面会显示「外部实例在线」。
+> 两个 `Setup` 安装程序**不含模型权重**（H3 套件 42.5GB、万相 14B 约 56.8GB），首次启动后在「设置 → 模型 → 生成引擎与工作流」里一键补齐；已手动跑着 ComfyUI 的，界面会显示「外部实例在线」。
+> 7 阶段全家桶的 PyTorch 安装路径写死 aarch64，**只适用于 Windows on ARM64**；x64 机器请用 `AI-Studio-Setup-x64`。
 
 7 阶段安装器流程（每步写状态文件，中断后重跑自动续传）：
 
