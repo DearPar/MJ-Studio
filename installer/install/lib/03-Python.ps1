@@ -5,19 +5,41 @@
 function Invoke-PythonPhase {
   param([string]$Distro, [switch]$Force)
 
-  Write-Step '安装 PyTorch + CUDA（aarch64 原生）'
+  # 按安装包架构选 PyTorch 轮子：ARM64 用 cu13x，x64 用 cu12x/cu11x（兼容 50/40/30 系）
+  $pkgArch = 'arm64'
+  $archMarker = Join-Path $script:PkgRoot 'install\package-arch.txt'
+  if (Test-Path -LiteralPath $archMarker) {
+    $pkgArch = (Get-Content -LiteralPath $archMarker -Raw).Trim().ToLower()
+  }
+
+  if ($pkgArch -eq 'arm64') {
+    Write-Step '安装 PyTorch + CUDA（aarch64 原生）'
+  } else {
+    Write-Step "安装 PyTorch + CUDA（$pkgArch / x86_64 轮子）"
+  }
 
   if (Test-Phase 'torch' -and -not $Force) {
     Write-Ok '已安装过，跳过'
     return
   }
 
-  # 先按 cu134（匹配 CUDA 13.4/13.5 驱动）安装，失败回退 cu132
-  $indexes = @(
-    'https://download.pytorch.org/whl/cu134',
-    'https://download.pytorch.org/whl/cu132',
-    'https://download.pytorch.org/whl/cu130'
-  )
+  if ($pkgArch -eq 'arm64') {
+    # cu134（匹配 CUDA 13.4/13.5 驱动）→ 回退 cu132 / cu130
+    $indexes = @(
+      'https://download.pytorch.org/whl/cu134',
+      'https://download.pytorch.org/whl/cu132',
+      'https://download.pytorch.org/whl/cu130'
+    )
+  } else {
+    # x64：cu128 覆盖 RTX 50 系（Blackwell），逐级回退到 cu118 兼容老卡
+    $indexes = @(
+      'https://download.pytorch.org/whl/cu128',
+      'https://download.pytorch.org/whl/cu126',
+      'https://download.pytorch.org/whl/cu124',
+      'https://download.pytorch.org/whl/cu121',
+      'https://download.pytorch.org/whl/cu118'
+    )
+  }
   $ok = $false
   foreach ($idx in $indexes) {
     Write-Info "尝试索引：$idx"

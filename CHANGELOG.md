@@ -15,6 +15,12 @@
   - `AI-Studio-Setup-arm64-v1.1.1.exe`（约 115 MB）— Windows 11 ARM64
   - `AI-Studio-Setup-x64-v1.1.1.exe`（约 98 MB）— Windows x64
   - 安装到 `Program Files` 后首次启动即可用；未打包模型权重，缺什么在设置页点一下装
+- **七阶段全家桶新增 x64 版**：`MJ-Studio-x64-Installer-v1.1.1.zip`（约 94 MB）
+  - 安装器改为**架构感知**：`install/package-arch.txt` 标记 arm64 / x64，预检按标记核对系统架构，拿错包直接拦下并提示该下哪个
+  - PyTorch 按架构选轮子：ARM64 → `cu134/cu132/cu130`；x64 → `cu128/cu126/cu124/cu121/cu118` 顺序回退
+  - WSL 自检不再写死 aarch64，`aarch64` 与 `x86_64` 均通过
+  - 包内前端产物更新到当前构建（补上 logo 与新 system-check 页）
+  - ⚠️ x64 包由 ARM64 机器交叉打包，PyTorch/WSL 安装链路未在 x64 真机验证
 - 版本号统一到 `1.1.1`（`package.json` / NSIS `APP_VERSION` / README 徽章 / tag 一致）
 
 ### 文档与素材

@@ -42,14 +42,35 @@ function Invoke-CheckPhase {
   $r.OsArchRaw = ($archCandidates -join ' | ')
   $psEmulated = ($env:PROCESSOR_ARCHITECTURE -eq 'AMD64') -and ($env:PROCESSOR_ARCHITEW6432 -eq 'ARM64')
 
+  # 安装包架构标记（install/package-arch.txt，内容 arm64 | x64；缺省按 arm64）
+  $pkgArch = 'arm64'
+  $archMarker = Join-Path $script:PkgRoot 'install\package-arch.txt'
+  if (Test-Path -LiteralPath $archMarker) {
+    $pkgArch = (Get-Content -LiteralPath $archMarker -Raw).Trim().ToLower()
+  }
+  $r.PkgArch = $pkgArch
+  $isX64Os = (-not $r.IsArm64) -and (($archCandidates -join '|') -match '64')
+
   if ($r.IsArm64) {
-    Write-Ok "系统架构 ARM64"
+    Write-Ok '系统架构 ARM64'
     if ($psEmulated) {
       Write-Warn '当前 PowerShell 是 x64 模拟态（不影响安装，但建议用系统自带 PowerShell 运行以获得完整性能）'
     }
+  } elseif ($isX64Os) {
+    Write-Ok '系统架构 x64'
   } else {
-    Write-Err "当前系统架构为 $($r.OsArchRaw)，本安装包仅支持 Windows on ARM64（RTX Spark / Snapdragon X）"
-    $r.Blockers += '系统不是 ARM64'
+    Write-Err "无法识别的系统架构：$($r.OsArchRaw)（需要 Windows 11 ARM64 或 x64）"
+    $r.Blockers += '系统架构不受支持'
+    $r.Ok = $false
+  }
+
+  if ($pkgArch -eq 'arm64' -and -not $r.IsArm64) {
+    Write-Err "这是 ARM64 安装包，当前系统为 $($r.OsArchRaw)；x64 机器请下载 AI-Studio-Setup-x64 或 MJ-Studio-x64-Installer"
+    $r.Blockers += '安装包与系统架构不匹配（ARM64 包）'
+    $r.Ok = $false
+  } elseif ($pkgArch -ne 'arm64' -and $r.IsArm64) {
+    Write-Err "这是 $pkgArch 安装包，当前系统为 ARM64；请下载 AI-Studio-Setup-arm64 或 MJ-Studio-ARM64-Installer"
+    $r.Blockers += '安装包与系统架构不匹配（x64 包）'
     $r.Ok = $false
   }
 

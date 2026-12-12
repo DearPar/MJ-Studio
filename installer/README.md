@@ -1,17 +1,19 @@
-# Qiyu Studio · Windows on ARM64 一键安装包
+# AI短片/漫剧工作台 · Windows 一键安装包（ARM64 / x64）
 
-把这套包拷到任意一台 **Windows 11 ARM64** 机器（RTX Spark / Snapdragon X），双击 `安装.cmd` 就能装好完整的本地 AI 视频工作台：Qiyu Studio + ComfyUI + MiniMax H3。
+把这套包拷到任意一台 **Windows 11**（ARM64 或 x64）机器，双击 `安装.cmd` 就能装好完整的本地 AI 视频工作台：工作台 + ComfyUI + MiniMax H3。
+
+> 包里带一个 `install/package-arch.txt` 标记（`arm64` 或 `x64`）。预检阶段会核对系统架构，拿错包会直接报错并提示该下哪个，不会装到一半才失败。
 
 ## 快速开始
 
 1. **完整解压**本压缩包到任意目录（支持中文和空格路径）
 2. 双击 **`安装.cmd`**，UAC 弹窗点"是"
 3. 等 40–120 分钟（取决于网速与模型档位）
-4. 桌面出现 **Qiyu Studio** 图标，双击即用
+4. 桌面出现 **工作台** 图标，双击即用
 
 ## 需要什么
 
-- Windows 11 **ARM64**，build 22000+
+- Windows 11，build 22000+
 - NVIDIA GPU（CUDA）。无独显也能装，但需接云端算力
 - 内存 32GB 起（推荐 64GB+）
 - 磁盘：全量约 **145GB**（运行环境 15GB + 模型 118GB）
@@ -28,8 +30,8 @@ install\
   lib\                      各阶段实现
   wsl\                      在 WSL 内执行的脚本
 runtime\
-  node\                     ARM64 Node 22.23.5（免安装）
-  ffmpeg\                   ARM64 ffmpeg / ffprobe
+  node\                     Node 22 免安装运行时（按包内架构：arm64 / x64）
+  ffmpeg\                   ffmpeg / ffprobe（按包内架构）
   studio\                   预构建 Studio（含 dist，目标机无需 npm install）
 docs\
   安装说明.md               完整文档：参数、阶段、目录、出片建议
@@ -45,11 +47,11 @@ docs\
 .\install\Install.ps1 -Force            # 全部重跑
 ```
 
-## 三条硬约束（都是实测结论，不是推测）
+## 三条硬约束（ARM64 与 x64 通用）
 
-1. **必须 ARM64 Windows**。ComfyUI 的 `comfy-angle` / `comfy-kitchen` / `comfy-aimdo` 在 PyPI 上没有 Windows ARM64 之外的可用形态，因此本方案走 WSL2 + Linux aarch64。
-2. **必须走 WSL，不能纯 Windows 原生**。上条的三个包没有 `win_arm64` 轮子，Windows 原生装不起来。
-3. **PyTorch 必须装 aarch64 版**。模拟态 x64 Python 加载不了 ARM64 的 CUDA 库，`torch.cuda.is_available()` 会是 False，且报错很隐晦。
+1. **必须走 WSL2，不能纯 Windows 原生**。ComfyUI 依赖的 `comfy-angle` / `comfy-kitchen` / `comfy-aimdo` 没有可直接用的 Windows 轮子，因此本方案在 WSL2 里装 ComfyUI。
+2. **PyTorch 必须与包内架构一致**。ARM64 包装 `cu134 / cu132 / cu130`（aarch64 轮子）；x64 包装 `cu128 / cu126 / cu124 / cu121 / cu118`（x86_64 轮子，按顺序自动回退，cu128 覆盖 RTX 50 系）。用错架构会出现 `torch.cuda.is_available()` 为 False，且报错很隐晦。
+3. **包与系统架构必须匹配**。预检会读 `install/package-arch.txt` 比对系统架构，不匹配直接拦下并提示该下哪个包。
 
 ## 已验证
 

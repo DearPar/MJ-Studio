@@ -11,7 +11,11 @@ FAIL=0
 chk() { if [ "$2" = "1" ]; then echo "  OK   $1"; else echo "  FAIL $1"; FAIL=$((FAIL+1)); fi; }
 
 echo "=== arch ==="
-chk "aarch64" "$([ "$(uname -m)" = "aarch64" ] && echo 1 || echo 0)"
+MACHINE=$(uname -m)
+case "$MACHINE" in
+  aarch64|x86_64) chk "arch $MACHINE" 1 ;;
+  *)              chk "arch $MACHINE（不支持）" 0 ;;
+esac
 
 echo "=== python ==="
 [ -x "$PY" ] && chk "venv python" 1 || chk "venv python" 0
