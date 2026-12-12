@@ -203,8 +203,8 @@ v1.1.0 的主线能力。四个动作串起一部片子的全部工序：
 
 | 你的机器 | 下载 | 说明 |
 |---|---|---|
-| Windows 11 **ARM64**（骁龙 X / RTX Spark 等） | `AI短片漫剧工作台-Setup-arm64-v1.1.1.exe` | 装完桌面直接双击启动，免 Node / npm |
-| Windows **x64**（Intel / AMD） | `AI短片漫剧工作台-Setup-x64-v1.1.1.exe` | 同上；ComfyUI 建议跑在 WSL2 或本机 Python |
+| Windows 11 **ARM64**（骁龙 X / RTX Spark 等） | `Qiyu-Studio-Setup-arm64-v1.1.1.exe` | 装完桌面直接双击启动，免 Node / npm |
+| Windows **x64**（Intel / AMD） | `Qiyu-Studio-Setup-x64-v1.1.1.exe` | 同上；ComfyUI 建议跑在 WSL2 或本机 Python |
 | 想连模型一起自动装好 | `MJ-Studio-ARM64-Installer.zip` | 旧版 7 阶段安装器：预检 → WSL → PyTorch → ComfyUI → 模型 → 工作台 → 校验，中断可续跑 |
 
 > 安装程序**不含模型权重**（H3 套件 42.5GB、万相 14B 约 56.8GB），首次启动后在「设置 → 模型 → 生成引擎与工作流」里一键补齐；已手动跑着 ComfyUI 的，界面会显示「外部实例在线」。
