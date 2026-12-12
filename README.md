@@ -6,7 +6,7 @@
 
 无限画布 · 音画同步 · 剧本→分镜→资产→视频 · 768P 原生出片 · 一键部署
 
-![version](https://img.shields.io/badge/version-v1.1.0-6ea8fe?style=flat-square)
+![version](https://img.shields.io/badge/version-v1.1.1-6ea8fe?style=flat-square)
 ![platform](https://img.shields.io/badge/platform-Windows%20ARM64%20%2F%20x64-8a63d2?style=flat-square)
 ![device](https://img.shields.io/badge/developed%20on-RTX%20Spark%20%C2%B7%20EdgeMesa%20N%20AI%2B-76b900?style=flat-square)
 ![license](https://img.shields.io/badge/license-MIT-3fb950?style=flat-square)
@@ -199,12 +199,17 @@ v1.1.0 的主线能力。四个动作串起一部片子的全部工序：
 
 ### 方式一：安装包（推荐）
 
-| 场景 | 方式 |
-|---|---|
-| Windows 11 ARM64 | 下载 `MJ-Studio-ARM64-Installer.zip`，解压双击 `安装.cmd`（7 阶段、可续跑） |
-| 已装好 ComfyUI | 下载 `Qiyu-Studio-Setup-*.exe`（NSIS 安装程序）或用三平台便携包，双击启动器即可 |
+在 [Releases](../../releases/latest) 下载对应版本（当前 **v1.1.1**）：
 
-安装器流程（每步写状态文件，中断后重跑自动续传）：
+| 你的机器 | 下载 | 说明 |
+|---|---|---|
+| Windows 11 **ARM64**（骁龙 X / RTX Spark 等） | `AI短片漫剧工作台-Setup-arm64-v1.1.1.exe` | 装完桌面直接双击启动，免 Node / npm |
+| Windows **x64**（Intel / AMD） | `AI短片漫剧工作台-Setup-x64-v1.1.1.exe` | 同上；ComfyUI 建议跑在 WSL2 或本机 Python |
+| 想连模型一起自动装好 | `MJ-Studio-ARM64-Installer.zip` | 旧版 7 阶段安装器：预检 → WSL → PyTorch → ComfyUI → 模型 → 工作台 → 校验，中断可续跑 |
+
+> 安装程序**不含模型权重**（H3 套件 42.5GB、万相 14B 约 56.8GB），首次启动后在「设置 → 模型 → 生成引擎与工作流」里一键补齐；已手动跑着 ComfyUI 的，界面会显示「外部实例在线」。
+
+7 阶段安装器流程（每步写状态文件，中断后重跑自动续传）：
 
 ```
 check   架构 / 系统 / 虚拟化 / 内存 / 显存 / 磁盘 / 网络 / 端口 预检
@@ -364,7 +369,7 @@ mj-studio/
 
 完整更新记录见 [CHANGELOG.md](CHANGELOG.md)。
 
-### v1.1.0 — 全链路成片 + 双模型家族（当前版本）
+### v1.1.1 — 全链路成片 + 双模型家族（当前版本）
 
 主题：**从「能做一段视频」升级为「能做完一部短片」**。
 
