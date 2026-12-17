@@ -6,7 +6,7 @@
 
 无限画布 · 音画同步 · 剧本→分镜→资产→视频 · 768P 原生出片 · 一键部署
 
-![version](https://img.shields.io/badge/version-v1.1.1-6ea8fe?style=flat-square)
+![version](https://img.shields.io/badge/version-v1.2.0-6ea8fe?style=flat-square)
 ![platform](https://img.shields.io/badge/platform-Windows%20ARM64%20%2F%20x64-8a63d2?style=flat-square)
 ![device](https://img.shields.io/badge/developed%20on-RTX%20Spark%20%C2%B7%20EdgeMesa%20N%20AI%2B-76b900?style=flat-square)
 ![license](https://img.shields.io/badge/license-MIT-3fb950?style=flat-square)
@@ -199,16 +199,16 @@ v1.1.0 的主线能力。四个动作串起一部片子的全部工序：
 
 ### 方式一：安装包（推荐）
 
-在 [Releases](../../releases/latest) 下载对应版本（当前 **v1.1.1**）：
+在 [Releases](../../releases/latest) 下载对应版本（当前 **v1.2.0**）：
 
 | 你的机器 | 下载 | 说明 |
 |---|---|---|
-| Windows 11 **ARM64**（骁龙 X / RTX Spark 等） | `AI-Studio-Setup-arm64-v1.1.1.exe` | 115 MB · 装完桌面直接双击启动，免 Node / npm |
-| Windows **x64 / x86**（Intel / AMD） | `AI-Studio-Setup-x64-v1.1.1.exe` | 98 MB · 同上；ComfyUI 建议跑在 WSL2 或本机 Python |
+| Windows 11 **ARM64**（骁龙 X / RTX Spark 等） | `AI短片漫剧工作台-Setup-arm64-v1.2.0.exe` | 713 MB · 内置 llama.cpp 引擎；装完桌面直接双击启动，免 Node / npm |
+| Windows **x64 / x86**（Intel / AMD） | `AI短片漫剧工作台-Setup-x64-v1.2.0.exe` | 695 MB · 同上；ComfyUI 建议跑在 WSL2 或本机 Python |
 | 想连 ComfyUI + 模型一起装好（**ARM64**） | `MJ-Studio-ARM64-Installer-v1.1.0.zip` | 124 MB · 7 阶段全家桶，PyTorch 走 cu134 → cu130 |
 | 想连 ComfyUI + 模型一起装好（**x64**） | `MJ-Studio-x64-Installer-v1.1.1.zip` | 94 MB · 同样 7 阶段，PyTorch 走 cu128 → cu118 自动回退 |
 
-> 两个 `Setup` 安装程序**不含模型权重**（H3 套件 42.5GB、万相 14B 约 56.8GB），首次启动后在「设置 → 模型 → 生成引擎与工作流」里一键补齐；已手动跑着 ComfyUI 的，界面会显示「外部实例在线」。
+> 自 v1.2.0 起，`Setup` 安装程序**内置 llama.cpp 引擎**（含 CUDA 13 运行库），首次启动的环境体检里可直接下载对话模型（4.7–17 GB）后一键启用；**不含模型权重**——生成模型（H3 套件约 78 GB、万相 5B 约 17 GB 等 10 项）在「设置 → 模型 → 生成模型」区一键下载，自动放入 ComfyUI 的 models 目录。已手动跑着 ComfyUI 的，界面会显示「外部实例在线」。
 > 两个 7 阶段包结构相同（预检 → WSL → PyTorch → ComfyUI → 模型 → 工作台 → 校验，中断可续跑），靠包内 `install/package-arch.txt` 区分架构；拿错包会在预检阶段被拦下并提示该下哪个。
 
 7 阶段安装器流程（每步写状态文件，中断后重跑自动续传）：
@@ -371,7 +371,18 @@ mj-studio/
 
 完整更新记录见 [CHANGELOG.md](CHANGELOG.md)。
 
-### v1.1.1 — 全链路成片 + 双模型家族（当前版本）
+### v1.2.0 — 装完就能用：内置引擎 + 一键下模型 + 首次体检（当前版本）
+
+主题：**新机器从「装包 → 体检 → 点下载」不再需要手动放引擎、找模型目录**。
+
+- ✅ **首次启动 · 环境体检**：GPU / 显存 / 内存 / CPU 检测 → 运行环境（FFmpeg / Python / ComfyUI / 引擎）逐项检查并一键安装 → 按显存推荐对话模型并可直接下载
+- ✅ **本地模型中心**：ModelScope 国内镜像直下 Qwen3 8B / 14B / 30B-A3B；自动识别自备 `.gguf`；断点续传 + 停滞检测 + 自动重试；「使用」一键切换并重启引擎
+- ✅ **生成模型下载器**：10 项 / 26 文件，覆盖 workflows 01–12 全部模型（H3 视频核心 / Ref2VA / turbo LoRA / ControlNet、H3 Image、MOSS-Image、Wan2.2 5B、SeedVR2、Kandinsky SR、H3 Latent Upscaler），自动定位 ComfyUI models 目录按子目录落位
+- ✅ **安装包内置 llama.cpp 引擎**（CUDA 13）：新机装完对话模型即可用
+- ✅ **分镜拆解接入大模型**：按故事真实拆镜头 + 抽角色 / 场景 / 道具资产；拆完自动铺画布
+- ✅ **ComfyUI 依赖 pip 默认走清华 PyPI 镜像**
+
+### v1.1.1 — 全链路成片 + 双模型家族
 
 主题：**从「能做一段视频」升级为「能做完一部短片」**。
 

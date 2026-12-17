@@ -10,7 +10,7 @@
 ;   · 卸载默认保留数据，另给一个「同时删除数据」的勾选项
 ;
 ;  编译：
-;    makensis.exe /DSTAGE_DIR=<stage> /DAPP_VERSION=1.1.1 /DAPP_ARCH=arm64 /DOUT_FILE=... installer.nsi
+;    makensis.exe /DSTAGE_DIR=<stage> /DAPP_VERSION=1.1.0 /DAPP_ARCH=arm64 /DOUT_FILE=... installer.nsi
 ; ============================================================================
 
 Unicode true
@@ -22,13 +22,13 @@ Unicode true
   !error "必须传入 /DSTAGE_DIR=<待打包目录>"
 !endif
 !ifndef APP_VERSION
-  !define APP_VERSION "1.1.1"
+  !define APP_VERSION "1.1.0"
 !endif
 !ifndef APP_ARCH
   !define APP_ARCH "arm64"
 !endif
 !ifndef OUT_FILE
-  !define OUT_FILE "dist\AI-Studio-Setup-${APP_ARCH}-v${APP_VERSION}.exe"
+  !define OUT_FILE "dist\Qiyu-Studio-Setup-${APP_ARCH}-v${APP_VERSION}.exe"
 !endif
 !ifndef PROJ_ROOT
   !define PROJ_ROOT ".."

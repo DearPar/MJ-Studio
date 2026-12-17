@@ -414,7 +414,7 @@ export const api = {
         installed: boolean;
         localSizeGB: number | null;
         active: boolean;
-        download: { status: string; received: number; total: number; percent: number | null; speedMBps: number | null; error: string | null } | null;
+        download: { status: string; received: number; total: number; percent: number | null; speedMBps: number | null; retried?: number; error: string | null } | null;
       }>;
     }>('/api/models'),
   downloadModel: (id: string) =>
@@ -428,6 +428,27 @@ export const api = {
       body: JSON.stringify({ id }),
     }),
   deleteModel: (id: string) => jsonReq<{ ok: boolean }>(`/api/models/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // ---- 生成模型中心（Wan2.2 等生图/生视频权重，落位到 ComfyUI models 目录） ----
+  getGenModels: () =>
+    jsonReq<{
+      dir: string | null;
+      items: Array<{
+        id: string;
+        name: string;
+        desc: string;
+        minVram: number | null;
+        sizeGB: number;
+        files: Array<{ dir: string; file: string; sizeGB: number; installed: boolean }>;
+        installed: boolean;
+        download: { status: string; received: number; total: number; percent: number | null; speedMBps: number | null; retried?: number; error: string | null } | null;
+      }>;
+    }>('/api/gen-models'),
+  downloadGenModel: (id: string) =>
+    jsonReq<{ ok: boolean; started?: boolean; already?: boolean; running?: boolean }>('/api/gen-models/download', {
+      method: 'POST',
+      body: JSON.stringify({ id }),
+    }),
   localLlmModels: () =>
     jsonReq<{ providers: Array<{ id: string; label: string; baseUrl: string; models: string[] }> }>('/api/llm/local-models'),
   testLlmConnection: (cfg?: Partial<LlmConfig>) =>

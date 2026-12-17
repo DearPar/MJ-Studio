@@ -44,6 +44,7 @@ import {
 } from './scriptEngine.js';
 import { getStatus as getLocalEngineStatus, startEngine, stopEngine } from './localEngine.js';
 import { getCatalog as getModelCatalog, downloadModel, activateModel, removeModel } from './modelHub.js';
+import { listGenModels, downloadGenModel } from './genModelHub.js';
 import { detectAll, startInstall, getJob as getDepJob } from './depInstaller.js';
 import { writeScriptLlm, buildStoryboard } from './storyboardEngine.js';
 import { listAgentRoles } from './agents.js';
@@ -1795,6 +1796,23 @@ app.post('/api/models/activate', async (req, res) => {
 app.delete('/api/models/:id', (req, res) => {
   try {
     res.json(removeModel(String(req.params.id || '')));
+  } catch (err) {
+    res.status(400).json({ error: String(err?.message || err) });
+  }
+});
+
+// ---- 生成模型中心：Wan2.2 等生图/生视频权重（落位到 ComfyUI 的 models 目录） ----
+app.get('/api/gen-models', (_req, res) => {
+  try {
+    res.json(listGenModels());
+  } catch (err) {
+    res.status(500).json({ error: String(err?.message || err) });
+  }
+});
+
+app.post('/api/gen-models/download', (req, res) => {
+  try {
+    res.json(downloadGenModel(String(req.body?.id || '')));
   } catch (err) {
     res.status(400).json({ error: String(err?.message || err) });
   }

@@ -58,6 +58,18 @@ export const AboutSection: React.FC = () => {
         <KV k="平台" v={info?.platform || '—'} mono />
         <KV k="后端运行时长" v={info ? `${Math.floor(info.uptimeSec / 60)} 分钟` : '—'} />
         <KV k="数据目录" v={info?.dataDir || '—'} mono />
+        <div className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-white/[0.02] px-2.5 py-2">
+          <div className="text-[10.5px] leading-relaxed text-zinc-500">
+            重新检测硬件配置、匹配模型档位、补装缺失的运行环境
+          </div>
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new Event('open-onboarding'))}
+            className="shrink-0 rounded-lg border border-sky-400/30 bg-sky-500/15 px-2 py-1 text-[10.5px] text-sky-200 hover:bg-sky-500/25"
+          >
+            重新体检
+          </button>
+        </div>
       </Card>
 
       <Card>

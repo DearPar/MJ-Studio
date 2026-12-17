@@ -551,6 +551,10 @@ async function installComfyui(job, opts = {}) {
 
   setStage(job, '安装依赖', 58, 'pip 安装 requirements.txt（含 PyTorch，时间较长）…');
   const args = ['-m', 'pip', 'install', '-r', path.join(target, 'requirements.txt'), '--disable-pip-version-check', '--no-input'];
+  // 默认走清华 PyPI 镜像（境外 PyPI / PyTorch 轮子在国内容易超时），可用 STUDIO_PIP_INDEX 覆盖
+  const pipIndex = process.env.STUDIO_PIP_INDEX || 'https://pypi.tuna.tsinghua.edu.cn/simple';
+  args.push('-i', pipIndex);
+  pushLog(job, `pip index: ${pipIndex}`);
   if (opts.torchCuda) {
     args.push('--extra-index-url', 'https://download.pytorch.org/whl/cu124');
     pushLog(job, '已附加 CUDA 12.4 wheel 源');

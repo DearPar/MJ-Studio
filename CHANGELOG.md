@@ -5,6 +5,53 @@
 
 ---
 
+## v1.2.0 — 2026-12-17
+
+> 主题：**装完就能用 —— 内置引擎 + 一键下模型 + 首次体检**。
+> 新机器从「装包 → 体检 → 点下载」不再需要手动放引擎、找模型目录。
+
+### 新增
+
+- **首次启动 · 环境体检**（全屏向导，仅首次或手动触发）
+  - ① 本机配置：GPU / 显存（总 / 可用）/ 内存 / CPU / 驱动 / 算力
+  - ② 运行环境：FFmpeg / Python / ComfyUI / 内置大模型引擎逐项检测；缺失项带「一键安装」，引擎带「启动引擎」
+  - ③ 匹配模型：按显存推荐对话模型档位（≥22G → 30B-A3B / ≥12G → 14B / 否则 8B）并可直接下载；生成模型展示已装状态
+  - 设置 → 关于 → 「重新体检」可随时重开
+- **本地模型中心（对话模型）**
+  - 来源 ModelScope 国内镜像直连：Qwen3 8B（4.68 GB）/ 14B（8.38 GB）/ 30B-A3B（17.28 GB）
+  - 自动识别用户自备的 `.gguf`；多分片权重合并为一条显示；未下载 / 下载中（进度 + 速度）/ 已就绪 / 使用中四态
+  - 「使用」即切换模型并重启引擎
+- **生成模型下载器**（生图 / 生视频）
+  - 10 个下载项、26 个文件，覆盖 workflows 01–12 全部模型：Wan2.2 TI2V-5B、MiniMax H3 视频核心（FL2VA + Qwen3-VL 编码器 + 视频/音频 VAE）、H3 Ref2VA、H3 turbo LoRA ×3、H3 ControlNet Union、H3 Image（文生图 / 图像编辑）、MOSS-Image、SeedVR2 3B、Kandinsky SR 2.0、H3 3D Latent Upscaler
+  - 自动定位 ComfyUI 的 models 目录（Windows 本地 / WSL `\\wsl.localhost\<distro>\...`），按 diffusion_models / text_encoders / vae / loras / model_patches / latent_upscale_models 分类落位，文件名与 `workflows/*.json` 引用一致
+  - 双源：ModelScope（8 项）+ hf-mirror（Kandinsky SR、H3 Latent Upscaler），每文件独立仓库
+- **分镜拆解接入大模型**：按故事真实拆镜头并抽取角色 / 场景 / 道具资产（此前是固定模板，角色永远是「林夏 / 陈默」）；拆解完成后自动铺画布（剧本 + 资产图 + 每镜视频 + 剪辑器）
+- **安装包内置 llama.cpp 引擎**（含 CUDA 13 运行库，810 MB）：新机器装完即可启动对话模型，不再依赖手工放置 llama-server
+- **ComfyUI 依赖安装 pip 默认走清华 PyPI 镜像**（`STUDIO_PIP_INDEX` 可覆盖）
+
+### 改进
+
+- **模型下载加固**：Range 断点续传、30 秒无数据判定断流、指数退避重试（最多 6 次）、完成校验字节数；失败保留 `.part` 下次续传
+- **引擎进程管理**：启动前先探端口，已有实例（手工 / 遗留）直接认领，避免重复 spawn 抢显存；状态按端口探活
+- **首次体检依赖判定**：ComfyUI 跑在 WSL 时 `external=true` 视为就绪，不再误报「一键安装」
+
+### 修复
+
+- 修复封包版「启动引擎」必失败：`localEngine.js` 中 `modelFile` 在声明前被使用（TDZ）
+- 修复模型下载断流后永远卡在「下载中」（`.pipe()` 链路导致异常不传播）
+- 修复生成模型计数口径（混用全局计数与列表长度）
+
+### 变更
+
+- 安装包体积：115 MB → **713 MB（ARM64）/ 695 MB（x64）**（内置 llama.cpp CUDA 引擎）
+- 版本号统一到 `1.2.0`（`package.json` / NSIS `APP_VERSION` / README 徽章 / tag 一致）
+
+### 已知限制
+
+- hf-mirror 两项（Kandinsky SR 约 15 GB、H3 Latent Upscaler 0.69 GB）实测下载速度约 0.4–0.6 MB/s（走境外桥接），支持断点续传
+
+---
+
 ## v1.1.1 — 2026-12-13
 
 > 打包发布版：功能与 v1.1.0 一致，主要补上**可直接安装的 Windows 安装程序**与文档素材。
