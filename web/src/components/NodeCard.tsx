@@ -31,6 +31,7 @@ import type { CanvasNode } from '../types/canvas';
 import { useStudioStore } from '../store/studioStore';
 import { NewBadge } from './NewBadge';
 import { api } from '../services/api';
+import { StoryboardCard } from './StoryboardCard';
 
 interface Props {
   node: CanvasNode;
@@ -54,6 +55,7 @@ const TITLE_ICONS: Record<string, React.ComponentType<{ className?: string }>> =
   audio: AudioLines,
   skill: ScrollText,
   lora: Sliders,
+  storyboard: ScrollText,
 };
 
 export const NodeCard: React.FC<Props> = ({
@@ -249,7 +251,7 @@ export const NodeCard: React.FC<Props> = ({
           ) : (
             <span className="truncate max-w-[230px]">{node.title}</span>
           )}
-          {(node.kind === 'script' || node.kind === 'director' || node.kind === 'skill' || node.kind === 'lora') && <NewBadge />}
+          {(node.kind === 'script' || node.kind === 'director' || node.kind === 'skill' || node.kind === 'lora' || node.kind === 'storyboard') && <NewBadge />}
           {node.kind === 'script_legacy' && (
             <span className="rounded px-1 py-0.2 text-[9px] bg-white/10 text-zinc-400">Beta</span>
           )}
@@ -561,10 +563,16 @@ export const NodeCard: React.FC<Props> = ({
                   <ImageIcon className="h-4 w-4" />
                 </div>
                 <div className="text-[12px] text-zinc-300">
-                  {node.modelPreset?.startsWith('moss') ? 'MOSS Image 生图节点' : 'MiniMax H3 Image 锚点图'}
+                  {node.modelPreset?.startsWith('moss')
+                    ? 'MOSS Image 生图节点'
+                    : node.modelPreset === 'z-image-turbo'
+                      ? 'Z-Image Turbo 生图节点'
+                      : node.modelPreset === 'qwen-image'
+                        ? 'Qwen-Image 生图节点'
+                        : 'MiniMax H3 Image 锚点图'}
                 </div>
                 <div className="mt-1 line-clamp-2 text-[11px] text-zinc-500">
-                  {node.prompt || '支持 MOSS / H3 Image 文生图与图生图编辑'}
+                  {node.prompt || '支持 MOSS / H3 Image / Z-Image / Qwen-Image 文生图'}
                 </div>
               </div>
             )}
@@ -771,7 +779,7 @@ export const NodeCard: React.FC<Props> = ({
                     type="button"
                     onMouseDown={(e) => e.stopPropagation()}
                     onClick={() => {
-                      const heroNames = characters.map((c) => c.name).join('、') || '主角林夏、陈默';
+                      const heroNames = characters.map((c) => c.name).join('、') || '主角';
                       updateNode(node.id, {
                         scriptData: {
                           story: `围绕角色「${heroNames}」展开的一分钟电影短片：从静谧开场到情绪对峙与高潮转折，全程锁定角色造型一致性。`,
@@ -825,6 +833,9 @@ export const NodeCard: React.FC<Props> = ({
             )}
           </div>
         )}
+
+        {/* STORYBOARD TABLE NODE (剧本式分镜表，可跟随脚本节点实时同步) */}
+        {node.kind === 'storyboard' && <StoryboardCard node={node} />}
 
         {/* DIRECTOR 3D CARD PREVIEW */}
         {node.kind === 'director' && (

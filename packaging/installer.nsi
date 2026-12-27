@@ -38,6 +38,11 @@ Unicode true
 !define APP_PUBLISHER "AI短片/漫剧工作台"
 !define APP_EXE "AI短片·漫剧工作台.exe"
 !define REG_KEY "Software\Qiyu Studio"
+!if "${APP_ARCH}" == "x86"
+  !define REG_VIEW 32
+!else
+  !define REG_VIEW 64
+!endif
 
 Name "${APP_NAME} v${APP_VERSION} (${APP_ARCH})"
 OutFile "${OUT_FILE}"
@@ -54,7 +59,11 @@ UninstallIcon "${PROJ_ROOT}\assets\qiyu-studio.ico"
   !define DATA_SUBDIR "AIStudioTest"
 !else
   RequestExecutionLevel admin
-  InstallDir "$PROGRAMFILES64\AI短片·漫剧工作台"
+  !if "${APP_ARCH}" == "x86"
+    InstallDir "$PROGRAMFILES\AI短片·漫剧工作台"
+  !else
+    InstallDir "$PROGRAMFILES64\AI短片·漫剧工作台"
+  !endif
   !define REG_ROOT "HKLM"
   !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\AI短片·漫剧工作台"
   !define DATA_SUBDIR "AIStudio"
@@ -90,17 +99,17 @@ VIAddVersionKey "LegalCopyright" "${APP_PUBLISHER}"
 
 ; ---------------------------------------------------------------------------
 Function .onInit
-  SetRegView 64
+  SetRegView ${REG_VIEW}
 FunctionEnd
 
 Function un.onInit
-  SetRegView 64
+  SetRegView ${REG_VIEW}
 FunctionEnd
 
 ; ---------------------------------------------------------------------------
 Section "Install"
 
-  SetRegView 64
+  SetRegView ${REG_VIEW}
   SetOutPath "$INSTDIR"
 
   ; 先关掉可能正在运行的旧实例，避免文件占用导致覆盖失败
@@ -155,7 +164,7 @@ SectionEnd
 ; ---------------------------------------------------------------------------
 Section "Uninstall"
 
-  SetRegView 64
+  SetRegView ${REG_VIEW}
 
   ; 用安装目录下的 stop-service.ps1 精确结束本实例（按命令行匹配，不误伤其他 node 程序）
   nsExec::ExecToStack 'powershell -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\stop-service.ps1"'

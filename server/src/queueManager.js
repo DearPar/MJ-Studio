@@ -5,6 +5,7 @@ import { buildVideoApiPrompt, buildImageApiPrompt } from './workflowBuilder.js';
 import { extractLastFrame, probeMedia } from './ffmpegService.js';
 import { callConfiguredLLM } from './scriptEngine.js';
 import { localVlm } from './localVlmService.js';
+import { resolveChainOutput } from './queueDependencies.js';
 
 export class QueueManager {
   constructor({ comfyBridge, assetStore, skillManager, customWorkflowStore, broadcast }) {
@@ -17,7 +18,6 @@ export class QueueManager {
     this.jobs = [];
     this.running = false;
     this.activeJob = null;
-    this.chainOutputs = new Map(); // nodeId -> { url, lastFrameUrl, kind }
     this.loadState();
 
     // Mirror real-time ComfyUI WebSocket progress directly into job records
@@ -47,9 +47,6 @@ export class QueueManager {
               }
             : j
         );
-      }
-      if (raw.chainOutputs && typeof raw.chainOutputs === 'object') {
-        Object.entries(raw.chainOutputs).forEach(([k, v]) => this.chainOutputs.set(k, v));
       }
     } catch {
       // ignore corrupted queue file
@@ -114,7 +111,6 @@ export class QueueManager {
             ? j
             : this.serializeJob(j)
         ),
-        chainOutputs: Object.fromEntries(this.chainOutputs.entries()),
       };
       const tmp = `${this.persistPath}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify(snapshot, null, 2), 'utf8');
@@ -272,17 +268,19 @@ export class QueueManager {
       if (Array.isArray(spec.dependsOnNodeIds) && spec.dependsOnNodeIds.length > 0) {
         const refs = [...(spec.refImageUrls || [])];
         for (const depId of spec.dependsOnNodeIds) {
-          const out = this.chainOutputs.get(depId);
-          if (!out) continue;
+          const out = resolveChainOutput(this.jobs, next.chainId, depId);
           if (spec.mode === 'upscale_seedvr2' || spec.mode === 'upscale_kandinsky' || spec.mode === 'upscale_relayvsr') {
             if (!spec.sourceMediaUrl && out.url) spec.sourceMediaUrl = out.url;
           } else if (out.kind === 'image' && out.url) {
             if (!spec.firstFrameUrl) spec.firstFrameUrl = out.url;
             if (!refs.includes(out.url)) refs.push(out.url);
+          } else if (out.kind === 'video' && !out.lastFrameUrl) {
+            throw new Error(`上游视频 ${depId} 缺少末帧，请重新生成或检查 FFmpeg。`);
           } else if (out.kind === 'video' && out.lastFrameUrl) {
-            if (!spec.firstFrameUrl) spec.firstFrameUrl = out.lastFrameUrl;
+            // Always use this run's upstream frame, even when the canvas contains an older result.
+            spec.firstFrameUrl = out.lastFrameUrl;
             if (!refs.includes(out.lastFrameUrl)) refs.push(out.lastFrameUrl);
-            if (spec.mode === 't2v') spec.mode = 'i2v';
+            if (spec.mode === 't2v' || spec.mode === 'ref2va' || (spec.mode === 'flf2v' && !spec.lastFrameUrl)) spec.mode = 'i2v';
           }
         }
         spec.refImageUrls = refs;
@@ -475,9 +473,6 @@ export class QueueManager {
         mediaMeta,
         compiledPrompt: compiled.prompt,
       };
-      if (next.nodeId) {
-        this.chainOutputs.set(next.nodeId, { url: primary.url, lastFrameUrl, kind: next.kind });
-      }
       this.saveState();
       this.broadcastQueue('job_completed', { job: next });
     } catch (err) {

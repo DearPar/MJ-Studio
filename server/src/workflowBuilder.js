@@ -51,6 +51,8 @@ export function estimateVramGB({ kind, modelPreset = '', aspect = '16:9', resolu
   if (kind === 'image') {
     if (modelPreset === 'moss-sft-int8') return tier === '2K' ? 10.6 : 8.8;
     if (modelPreset === 'moss-sft-bf16' || modelPreset === 'moss-sft-bf16-hq') return tier === '2K' ? 14.2 : 12.6;
+    if (modelPreset === 'z-image-turbo') return tier === '2K' ? 14.8 : 11.2;
+    if (modelPreset === 'qwen-image') return tier === '2K' ? 29.5 : 23.6;
     return tier === '2K' ? 14.2 : 11.8;
   }
   let base = 11.4;
@@ -416,7 +418,7 @@ export function buildRelayVSRVideoUpscalePrompt(params, availableModels = {}) {
 /* ------------------------------------------------------------------ */
 
 const WAN_DEFAULT_NEGATIVE =
-  '色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走';
+  '色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，僵硬的站姿，面无表情，呆滞的眼神，木讷的表情，像雕塑一样站立，站立不动，摆拍感，幻灯片感，静帧感，杂乱的背景，三条腿，背景人很多，倒着走';
 
 const WAN_TIER_SIZES = {
   '384P': [640, 384],
@@ -793,10 +795,10 @@ export function buildVideoApiPrompt(params, availableModels = {}) {
     return buildRelayVSRVideoUpscalePrompt(params, availableModels);
   }
   if (String(params.modelPreset || '').includes('14b')) {
-    return buildWan2214BVideoPrompt(params, availableModels);
+    return buildWan2214BVideoPrompt({ ...params, shift: params.shift ?? params.shiftVideo }, availableModels);
   }
   if (String(params.modelPreset || '').startsWith('wan22')) {
-    return buildWan22VideoPrompt(params, availableModels);
+    return buildWan22VideoPrompt({ ...params, shift: params.shift ?? params.shiftVideo }, availableModels);
   }
 
   const {
@@ -832,8 +834,12 @@ export function buildVideoApiPrompt(params, availableModels = {}) {
   const [width, height] = resolveDimensions(aspect, resolution);
   const length = alignMiniMaxFrames(duration);
 
-  const autoPromotedRef = (mode === 'i2v' || mode === 't2v') && refImageComfyNames.length >= 2;
-  const isRef = mode === 'ref2va' || modelPreset.includes('ref2va') || modelPreset === 'h3-singularity' || autoPromotedRef;
+  // Explicit frame modes take precedence over reference presets and extra images.
+  const hasFrameMode = mode === 'i2v' || mode === 'flf2v';
+  if (hasFrameMode && !firstFrameComfyName) throw new Error('图生视频需要首帧，请连接或上传首帧图片。');
+  if (mode === 'flf2v' && !lastFrameComfyName) throw new Error('首尾帧模式需要尾帧，请连接尾帧或选择首帧图生。');
+  const isRef = mode === 'ref2va' || (!hasFrameMode && !firstFrameComfyName && !lastFrameComfyName &&
+    (modelPreset.includes('ref2va') || modelPreset === 'h3-singularity' || refImageComfyNames.length >= 2));
 
   const isCinemaPro = modelPreset === 'h3-cinema-pro';
   const isPureFull20 = isCinemaPro || modelPreset.includes('quality20') || modelPreset === 'h3-singularity';
@@ -1253,6 +1259,121 @@ export function buildImageApiPrompt(params, availableModels = {}) {
   const effectiveImagePrompt = mergeLoraTriggers(prompt, normalizedExtraLoras);
   const [width, height] = resolveDimensions(aspect, resolution);
   const explicitImageUnetFile = resolveExplicitModelFile(availableModels.unets, modelFile);
+
+  // ---- Branch Z: Z-Image Turbo (6B S3-DiT, 8-step distilled, Apache 2.0) ----
+  // 对齐官方模板 image_z_image_turbo.json：lumina2 CLIPLoader + ConditioningZeroOut 负向 + AuraFlow shift 3
+  if (modelPreset === 'z-image-turbo') {
+    const unetFile =
+      explicitImageUnetFile ||
+      pickModelFilename(availableModels.unets, 'z_image_turbo_bf16.safetensors', 'z_image_turbo_bf16.safetensors');
+    const clipFile = pickModelFilename(availableModels.clips, 'qwen_3_4b.safetensors', 'qwen_3_4b.safetensors');
+    const vaeFile = pickModelFilename(availableModels.vaes, 'ae.safetensors', 'ae.safetensors');
+    const resolvedSteps = Math.max(4, Math.min(30, Number(steps) || 8));
+    const graph = {
+      '1': { class_type: 'UNETLoader', inputs: { unet_name: unetFile, weight_dtype: 'default' } },
+      '2': { class_type: 'CLIPLoader', inputs: { clip_name: clipFile, type: 'lumina2', device: 'default' } },
+      '3': { class_type: 'VAELoader', inputs: { vae_name: vaeFile } },
+      '4': { class_type: 'CLIPTextEncode', inputs: { text: effectiveImagePrompt, clip: ['2', 0] } },
+      '5': { class_type: 'ConditioningZeroOut', inputs: { conditioning: ['4', 0] } },
+      '6': { class_type: 'EmptySD3LatentImage', inputs: { width, height, batch_size: 1 } },
+      '7': { class_type: 'ModelSamplingAuraFlow', inputs: { model: ['1', 0], shift: 3.0 } },
+      '9': {
+        class_type: 'KSampler',
+        inputs: {
+          model: ['7', 0],
+          positive: ['4', 0],
+          negative: ['5', 0],
+          latent_image: ['6', 0],
+          seed: Math.floor(Number(seed) || 0),
+          steps: resolvedSteps,
+          cfg: 1.0,
+          sampler_name: 'res_multistep',
+          scheduler: 'simple',
+          denoise: 1.0,
+        },
+      },
+      '10': { class_type: 'VAEDecode', inputs: { samples: ['9', 0], vae: ['3', 0] } },
+      '11': { class_type: 'SaveImage', inputs: { images: ['10', 0], filename_prefix: filenamePrefix } },
+    };
+    return {
+      prompt: graph,
+      meta: {
+        width,
+        height,
+        steps: resolvedSteps,
+        cfg: 1.0,
+        unetFile,
+        clipFile,
+        vaeFile,
+        engine: 'Z-Image-Turbo',
+        mode: 't2i',
+        appliedLoras: [],
+      },
+    };
+  }
+
+  // ---- Branch Q: Qwen-Image (20B MMDiT, fp8, Apache 2.0) ----
+  // 对齐官方模板 image_qwen_image.json：qwen_image CLIPLoader + AuraFlow shift 3.1 + EmptySD3LatentImage
+  if (modelPreset === 'qwen-image') {
+    const unetFile =
+      explicitImageUnetFile ||
+      pickModelFilename(
+        availableModels.unets,
+        'qwen_image_fp8_e4m3fn.safetensors',
+        'qwen_image_fp8_e4m3fn.safetensors'
+      );
+    const clipFile = pickModelFilename(
+      availableModels.clips,
+      'qwen_2.5_vl_7b_fp8_scaled.safetensors',
+      'qwen_2.5_vl_7b_fp8_scaled.safetensors'
+    );
+    const vaeFile = pickModelFilename(availableModels.vaes, 'qwen_image_vae.safetensors', 'qwen_image_vae.safetensors');
+    const resolvedSteps = Math.max(4, Math.min(50, Number(steps) || 20));
+    // Qwen-Image 是真 CFG 模型：未显式给 >1 的 cfg 时用官方推荐 2.5（避免被全局默认 cfg=1 削弱）
+    const passedCfg = Number(cfg);
+    const resolvedCfg = passedCfg > 1 ? passedCfg : 2.5;
+    const graph = {
+      '1': { class_type: 'UNETLoader', inputs: { unet_name: unetFile, weight_dtype: 'default' } },
+      '2': { class_type: 'CLIPLoader', inputs: { clip_name: clipFile, type: 'qwen_image', device: 'default' } },
+      '3': { class_type: 'VAELoader', inputs: { vae_name: vaeFile } },
+      '4': { class_type: 'CLIPTextEncode', inputs: { text: effectiveImagePrompt, clip: ['2', 0] } },
+      '5': { class_type: 'CLIPTextEncode', inputs: { text: negativePrompt || '', clip: ['2', 0] } },
+      '6': { class_type: 'EmptySD3LatentImage', inputs: { width, height, batch_size: 1 } },
+      '7': { class_type: 'ModelSamplingAuraFlow', inputs: { model: ['1', 0], shift: 3.1 } },
+      '9': {
+        class_type: 'KSampler',
+        inputs: {
+          model: ['7', 0],
+          positive: ['4', 0],
+          negative: ['5', 0],
+          latent_image: ['6', 0],
+          seed: Math.floor(Number(seed) || 0),
+          steps: resolvedSteps,
+          cfg: resolvedCfg,
+          sampler_name: 'euler',
+          scheduler: 'simple',
+          denoise: 1.0,
+        },
+      },
+      '10': { class_type: 'VAEDecode', inputs: { samples: ['9', 0], vae: ['3', 0] } },
+      '11': { class_type: 'SaveImage', inputs: { images: ['10', 0], filename_prefix: filenamePrefix } },
+    };
+    return {
+      prompt: graph,
+      meta: {
+        width,
+        height,
+        steps: resolvedSteps,
+        cfg: resolvedCfg,
+        unetFile,
+        clipFile,
+        vaeFile,
+        engine: 'Qwen-Image',
+        mode: 't2i',
+        appliedLoras: [],
+      },
+    };
+  }
 
   // ---- Branch A: Local MOSS-Image SFT (INT8 5.04GB / BF16 9.47GB / BF16+观澜 HQ) ----
   // Matches exact official ComfyUI image_moss_image_t2i.json: NO ModelSamplingSD3, sampler=er_sde, scheduler=simple, cfg=2.5!

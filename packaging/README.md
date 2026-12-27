@@ -47,3 +47,22 @@ Qiyu-Studio/
 - 打包脚本用 `tar` 定点解压运行时（只取 node 与 LICENSE），避免展开上千个无用文件。
 - 包内**不含** `.env`、`server/data`、API Key 与本机路径；首次启动自动创建数据目录。
 - ComfyUI / ffmpeg / Python 为可选依赖，缺失时对应能力降级（见包内 README.txt）。
+
+## macOS / Windows 跨平台 Windows 构建
+
+`build-windows.py` 可生成 x86（32 位）、x64 和 ARM64 的便携 ZIP 与 NSIS 安装程序。先安装 server 和 web 的 npm 依赖，准备对应的官方 Node v22.23.4 ZIP 到 `.cache/`，并安装 NSIS。
+
+```sh
+npm --prefix server ci
+npm --prefix web ci
+npm --prefix web run build
+python3 packaging/build-windows.py --skip-build --targets x86 arm64 --makensis /path/to/makensis
+```
+
+产物位于 `packaging/dist/`。便携版解压后双击「启动工作台.cmd」。安装版使用桌面启动器。此精简包包含 Node 和应用，ComfyUI、Python、FFmpeg 与模型需单独配置。
+
+## Windows 含依赖封装
+
+先运行 `python3 packaging/prepare-windows-deps.py` 下载并校验各架构的 Python、FFmpeg 和 ComfyUI 源码，再运行 `python3 packaging/build-windows.py --with-deps --skip-build --makensis /path/to/makensis`。前端需提前执行生产构建。产物名带 `-with-deps`。
+
+此模式包含 Python 3.12.16、FFmpeg 8.1 和 ComfyUI v0.50.0 源码。PyTorch、ComfyUI 的 Python 依赖及模型权重仍需根据显卡与系统单独安装。Windows x86 的 GPU 推理受 PyTorch 支持范围限制。

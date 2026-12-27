@@ -1,0 +1,10 @@
+Windows bundled dependency sources
+
+Python 3.12.16: https://github.com/astral-sh/python-build-standalone/releases/tag/20261215
+ComfyUI v0.50.0: https://github.com/Comfy-Org/ComfyUI/tree/v0.50.0
+FFmpeg x64 and ARM64 LGPL: https://github.com/BtbN/FFmpeg-Builds/releases
+FFmpeg x86 LGPL: https://github.com/defisym/FFmpeg-Builds-Win32/releases
+FFmpeg source: https://ffmpeg.org/download.html
+
+Runtime licenses are included in the respective dependency directories.
+PyTorch, model weights and custom nodes are not bundled.

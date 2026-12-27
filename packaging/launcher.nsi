@@ -29,6 +29,16 @@ Unicode true
 !define APP_NAME "AI短片·漫剧工作台"
 !define REG_KEY "Software\Qiyu Studio"
 !define APP_PORT 3090
+!ifndef APP_ARCH
+  !define APP_ARCH "x64"
+!endif
+!if "${APP_ARCH}" == "x86"
+  !define PRIMARY_VIEW 32
+  !define SECONDARY_VIEW 64
+!else
+  !define PRIMARY_VIEW 64
+  !define SECONDARY_VIEW 32
+!endif
 
 Name "${APP_NAME}"
 OutFile "${OUT_FILE}"
@@ -50,14 +60,13 @@ Section "Launch"
   ; 只校验非空不够：旧版本残留的 InstallDir 会让桌面 exe 去启动一个已经删掉的安装。
   ; 用户级安装优先于机器级，符合「后装的覆盖先装的」直觉。
   StrCpy $0 ""
-  SetRegView 64
+  SetRegView ${PRIMARY_VIEW}
   ReadRegStr $7 HKCU "${REG_KEY}" "InstallDir"
   ${If} $7 != ""
     ${If} ${FileExists} "$7\launch.cmd"
       StrCpy $0 $7
     ${EndIf}
   ${EndIf}
-
   ${If} $0 == ""
     ReadRegStr $7 HKLM "${REG_KEY}" "InstallDir"
     ${If} $7 != ""
@@ -66,9 +75,8 @@ Section "Launch"
       ${EndIf}
     ${EndIf}
   ${EndIf}
-
   ${If} $0 == ""
-    SetRegView 32
+    SetRegView ${SECONDARY_VIEW}
     ReadRegStr $7 HKLM "${REG_KEY}" "InstallDir"
     ${If} $7 != ""
       ${If} ${FileExists} "$7\launch.cmd"

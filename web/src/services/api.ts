@@ -156,7 +156,12 @@ export const api = {
       body: JSON.stringify({ videoUrl, count }),
     }),
 
-  getTtsVoices: () => jsonReq<{ voices: Array<{ id: string; label: string; lang: string }> }>('/api/audio/tts/voices'),
+  getTtsVoices: () =>
+    jsonReq<{
+      voices: Array<{ id: string; label: string; lang: string }>;
+      engine?: 'edge-tts' | 'sapi';
+      engineWarning?: string | null;
+    }>('/api/audio/tts/voices'),
 
   generateTts: (payload: { text: string; voice?: string; rate?: string; pitch?: string; fx?: string; name?: string }) =>
     jsonReq<{ asset: AssetItem; peaks: number[]; meta: { duration: number }; provider: string }>('/api/audio/tts', {
@@ -219,12 +224,13 @@ export const api = {
     }>('/api/script/write', { method: 'POST', body: JSON.stringify(payload) }),
 
   /** 大模型分镜：剧本 → 分镜表 + 资产清单（失败自动回落规则引擎，warning 里带原因） */
-  storyboardBreakdown: (payload: { story: string; shotCount?: number; targetDurationSec?: number }) =>
+  storyboardBreakdown: (payload: { story: string; shotCount?: number; targetDurationSec?: number; plan?: Record<string, unknown> | null; styleHint?: string }) =>
     jsonReq<{
       title: string;
       totalDurationSec: number;
       shotCount: number;
       shots: Array<Record<string, unknown>>;
+      clipGroups?: Array<{ id: string; index: number; title: string; shotNumbers: number[]; duration: number; startSec: number }>;
       assets: {
         characters: Array<{ name: string; prompt: string }>;
         scenes: Array<{ name: string; prompt: string }>;
@@ -234,6 +240,57 @@ export const api = {
       mode: 'llm' | 'rules';
       warning?: string;
     }>('/api/script/storyboard', { method: 'POST', body: JSON.stringify(payload) }),
+
+  /** 短剧流水线 · 制作计划（锁项 / 风格锚点 / 资产清单），LLM 不可用时返回规则推导版 */
+  pipelinePlan: (payload: { story: string; styleHint?: string; answers?: Record<string, string>; assets?: Record<string, unknown> }) =>
+    jsonReq<Record<string, unknown>>('/api/pipeline/plan', { method: 'POST', body: JSON.stringify(payload) }),
+
+  /** 短剧流水线 · 资产锚点（角色 16:9 设定图 / 场景 2×2 四视图 / 道具单物） */
+  pipelineAssets: (payload: { story: string; shots: Array<Record<string, unknown>>; plan?: Record<string, unknown> | null; assets?: Record<string, unknown> }) =>
+    jsonReq<{
+      characters: Array<{ name: string; prompt: string; anchor?: string; voiceHint?: string }>;
+      scenes: Array<{ name: string; prompt: string }>;
+      props: Array<{ name: string; prompt: string }>;
+      provider?: string;
+      modeUsed?: string;
+      warning?: string;
+    }>('/api/pipeline/assets', { method: 'POST', body: JSON.stringify(payload) }),
+
+  /** 本地程序化配乐（一整条 BGM：intro → build-up → climax → outro） */
+  musicTrack: (payload: { durationSec: number; mood?: string; prompt?: string; title?: string; seed?: number }) =>
+    jsonReq<{
+      asset: AssetItem;
+      url: string;
+      peaks: number[];
+      meta: { duration: number };
+      mood: string;
+      moodLabel: string;
+      bpm: number;
+      sections: string;
+      durationSec: number;
+      provider: string;
+    }>('/api/audio/music', { method: 'POST', body: JSON.stringify(payload) }),
+
+  /** 按镜头时间轴对齐的配音轨（每句台词对齐所在镜头起点）+ 逐句字幕 */
+  voiceTrack: (payload: {
+    lines: Array<{ text: string; startSec: number; shotNumber?: number; speaker?: string; character?: string; voice?: string }>;
+    totalDurationSec?: number;
+    voice?: string;
+    voicesByCharacter?: Record<string, string>;
+    rate?: string;
+    pitch?: string;
+    fx?: string;
+    name?: string;
+  }) =>
+    jsonReq<{
+      asset: AssetItem;
+      url: string;
+      peaks: number[];
+      meta: { duration: number };
+      subtitles: Array<{ id: string; startSec: number; endSec: number; text: string; shotNumber?: number; speaker?: string }>;
+      totalDurationSec: number;
+      provider: string;
+    }>('/api/audio/voice-track', { method: 'POST', body: JSON.stringify(payload) }),
 
   breakdownScript: (payload: { story: string; targetDurationSec: number; shotCount?: number }) =>
     jsonReq<{ title: string; totalDurationSec: number; shotCount: number; provider: string; shots: Array<Record<string, unknown>> }>('/api/script/breakdown', {

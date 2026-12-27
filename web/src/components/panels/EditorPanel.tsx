@@ -42,6 +42,9 @@ export const EditorPanel: React.FC<Props> = ({ node, onClose }) => {
   const updateNode = useStudioStore((s) => s.updateNode);
   const refreshAssets = useStudioStore((s) => s.refreshAssets);
   const pushToast = useStudioStore((s) => s.pushToast);
+  const generateVoiceTrack = useStudioStore((s) => s.generateVoiceTrack);
+  const generateMusicTrack = useStudioStore((s) => s.generateMusicTrack);
+  const assembleFinalFilm = useStudioStore((s) => s.assembleFinalFilm);
 
   const initial: EditorState = node.editorData || {
     projectTitle: 'MiniMax_H3_长视频成片',
@@ -54,6 +57,8 @@ export const EditorPanel: React.FC<Props> = ({ node, onClose }) => {
   const [state, setState] = useState<EditorState>(initial);
   const [selectedClipId, setSelectedClipId] = useState<string>(initial.clips[0]?.id || '');
   const [exporting, setExporting] = useState(false);
+  const [autoAudioBusy, setAutoAudioBusy] = useState(false);
+  const [assembleBusy, setAssembleBusy] = useState(false);
   const [batchTtsBusy, setBatchTtsBusy] = useState(false);
   const [playheadSec, setPlayheadSec] = useState(0);
   const [timelinePlaying, setTimelinePlaying] = useState(false);
@@ -332,6 +337,41 @@ export const EditorPanel: React.FC<Props> = ({ node, onClose }) => {
     e.target.value = '';
   };
 
+  const findBoundScript = () =>
+    nodes.find((n) => n.kind === 'script' && (n.scriptData?.shots?.length || 0) > 0) ||
+    nodes.find((n) => n.kind === 'script');
+
+  /** 语音模型 + 配乐模型：生成画布上的「配音」「配乐」节点（按镜头对齐 + 一整条 BGM） */
+  const handleAutoAudio = async () => {
+    const src = findBoundScript();
+    if (!src) {
+      pushToast('画布上没有脚本节点，无法生成配音与配乐', 'info');
+      return;
+    }
+    setAutoAudioBusy(true);
+    try {
+      await generateVoiceTrack(src.id);
+      await generateMusicTrack(src.id);
+    } finally {
+      setAutoAudioBusy(false);
+    }
+  };
+
+  /** 编辑器合成：视频 + 配音 + 配乐 + 字幕 → 导出成片并在画布生成「成片」节点 */
+  const handleAssembleToCanvas = async () => {
+    const src = findBoundScript();
+    if (!src) {
+      pushToast('画布上没有脚本节点，请先用「一键成片」或「按资产铺画布」生成镜头', 'info');
+      return;
+    }
+    setAssembleBusy(true);
+    try {
+      await assembleFinalFilm(src.id);
+    } finally {
+      setAssembleBusy(false);
+    }
+  };
+
   const handleExport = async () => {
     if (!state.clips.length) {
       pushToast('请先汇入至少一个视频镜头再导出', 'info');
@@ -441,6 +481,24 @@ export const EditorPanel: React.FC<Props> = ({ node, onClose }) => {
               className="flex items-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.05] px-3 py-1.5 text-[12px] text-zinc-200 hover:bg-white/[0.12]"
             >
               <RefreshCw className="h-3.5 w-3.5" /> 一键汇总画布镜头
+            </button>
+            <button
+              type="button"
+              disabled={autoAudioBusy}
+              onClick={handleAutoAudio}
+              title="语音模型按镜头生成配音轨 + 配乐模型生成一整条 BGM，各自在画布生成音频节点"
+              className="flex items-center gap-1.5 rounded-xl border border-violet-400/35 bg-violet-500/15 px-3 py-1.5 text-[12px] text-violet-200 hover:bg-violet-500/25 disabled:opacity-50"
+            >
+              {autoAudioBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />} AI 配音 + 配乐
+            </button>
+            <button
+              type="button"
+              disabled={assembleBusy}
+              onClick={handleAssembleToCanvas}
+              title="按画布视频镜头 + 配音 + 配乐时间轴合成成片，并在画布生成「成片」节点"
+              className="flex items-center gap-1.5 rounded-xl border border-emerald-400/35 bg-emerald-500/15 px-3 py-1.5 text-[12px] text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+            >
+              {assembleBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />} 合成成片到画布
             </button>
             <button
               type="button"

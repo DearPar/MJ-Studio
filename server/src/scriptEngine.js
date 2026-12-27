@@ -176,9 +176,14 @@ async function planShotsWithLLM({ story, resolvedCount, perShotSec, llmConfig })
     '           "props":[{"name":"道具名","prompt":"生成道具图的中文提示词"}]},',
     ' "shots":[{"arc":"叙事功能","scale":"景别","camera":"运镜","duration":8,',
     '           "characters":["角色名"],"scene":"场景名","props":["道具名"],',
-    '           "visual":"这一镜画面内容，可直接交给视频模型","audio":"环境音/台词/配乐"}]}',
+    '           "visual":"这一镜画面内容 + 人物动作与表情（谁/在哪/做什么/**当前情绪对应的面部表情与肢体动作**，禁止只写站位）",',
+    '           "dialogue":"逐字台词，格式「角色：台词」，多句换行，无则写无",',
+    '           "lighting":"光线方向+色温+时段+叙事功能","sfx":"环境/动作/空间音效","space":"角色位置/面向/距离",',
+    '           "audio":"环境音/台词/配乐"}]}',
     '要求：',
-    `- 镜头必须正好 ${resolvedCount} 个，每镜时长约 ${perShotSec} 秒。`,
+    '- 表演优先：visual 必须写清人物面部表情（眼神/眉/嘴角随情绪变化）与连续肢体动作（手势/头部微动/重心变化），禁止"站立不动/面无表情"；camera 必须是真实运镜，禁止全部写固定机位。',
+    `- 镜头必须正好 ${resolvedCount} 个，每镜时长约 ${perShotSec} 秒（3~15 秒），相邻镜头累计不超过 15 秒可组成一个视频镜组。`,
+    '- 台词必须逐字保留剧本原文，不得改写、删减或压缩语速；每镜时长要能容纳台词（约 3.5 字/秒）加 1 秒动作/换气。',
     '- assets 必须从故事里真实抽取，不要照搬示例，也不要出现与故事无关的人名。',
     '- 每个角色/场景/道具都必须在至少一个镜头里被用到；没有的道具就留空数组。',
     '- characters.name 用故事里的本名，不要加「· 职业」这类后缀。',
@@ -191,9 +196,10 @@ async function planShotsWithLLM({ story, resolvedCount, perShotSec, llmConfig })
     const res = await chatComplete(llmConfig, {
       system,
       user,
-      maxTokens: 6000,
+      // 24 镜的 JSON（镜头 + 资产 + 画面/声音）体量很大，token 预算随镜头数增长，否则会被截断后误判失败
+      maxTokens: Math.min(18000, 3600 + resolvedCount * 900),
       temperature: 0.4,
-      timeoutMs: 240000,
+      timeoutMs: 300000,
     });
     const json = extractJsonObject(res?.text);
     if (!json) return null;
@@ -218,6 +224,19 @@ function buildFromPlan(plan, { resolvedCount, perShotSec }) {
     scenes: norm(plan?.assets?.scenes, 6),
     props: norm(plan?.assets?.props),
   };
+  // 镜头里出现但资产清单漏列的角色，自动补进 assets（否则后续无法生成定妆图做参考）
+  const listedChars = new Set(assets.characters.map((c) => c.name));
+  for (const s of plan.shots || []) {
+    for (const raw of Array.isArray(s?.characters) ? s.characters : []) {
+      const name = String(raw || '').trim();
+      if (!name || listedChars.has(name)) continue;
+      listedChars.add(name);
+      assets.characters.push({
+        name,
+        prompt: `电影定妆照，${name}，四分之三侧脸，中性灰背景，柔和轮廓光，35mm，清晰五官与服装材质`,
+      });
+    }
+  }
 
   const fallbackChar = assets.characters[0]?.name || '主角';
   const shots = (plan.shots || []).slice(0, resolvedCount).map((s, i) => {
@@ -235,7 +254,7 @@ function buildFromPlan(plan, { resolvedCount, perShotSec }) {
     const cutTs = `00:${String(Math.floor(cutAt)).padStart(2, '0')}.${String(Math.round((cutAt - Math.floor(cutAt)) * 1000)).padStart(3, '0')}`;
     const h3Prompt = [
       'integrated_multimodal_description:',
-      `[Shot 1] 35mm live-action cinema photography, natural volumetric lighting, ${scale}, ${camera}. ${visual}. Maintain the exact facial features, hairstyle, and wardrobe of <Picture 1> (${lead}) with clear optical focus.`,
+      `[Shot 1] 35mm live-action cinema photography, natural volumetric lighting, ${scale}, ${camera}. ${visual}. Maintain the exact facial features, hairstyle, and wardrobe of <Picture 1> (${lead}) with clear optical focus. The character performs continuous body motion and a clear emotional facial expression (eyes, brows, mouth change with the emotion); no static pose, no frozen frame.`,
       `[Shot 2] At ${cutTs}, the camera cuts to a closer angle capturing expressive eyes, natural movement, and crisp tactile detail.`,
       `overall_soundscape: ${audio}.`,
       'non_diegetic_music: Subtle atmospheric cinematic score matching the scene mood.',
@@ -254,6 +273,10 @@ function buildFromPlan(plan, { resolvedCount, perShotSec }) {
       props: (Array.isArray(s?.props) ? s.props : []).map((x) => String(x || '').trim()).filter(Boolean),
       recommendedMode: i === 0 ? 'ref2va' : i % 2 === 1 ? 'flf2v' : 'ref2va',
       visual,
+      dialogue: String(s?.dialogue || '').trim() || '无',
+      lighting: String(s?.lighting || '').trim() || '自然电影光，主体受光清晰',
+      sfx: String(s?.sfx || '').trim() || '环境空间氛围音与自然拟音',
+      space: String(s?.space || '').trim(),
       dialogueAudio: audio,
       h3Prompt,
     };
@@ -271,7 +294,7 @@ function buildFromPlan(plan, { resolvedCount, perShotSec }) {
 }
 
 export async function breakdownScript({ story = '', targetDurationSec = 60, shotCount, characters = [], llmConfig = null, activeSkills = [] }) {
-  const rawInput = story.trim() || '雨夜霓虹下的赛博都市，信使林夏携带最后一枚胶片记忆核心穿过旧城区，在黎明前将真相交到档案修复师陈默手中。';
+  const rawInput = story.trim() || '一个关于勇气与重逢的短片：清晨的旧城巷口，主角发现一封迟到多年的信，踏上了寻找故人的路。';
   // Strip command prefixes like "帮我写一个1分钟..." to extract the pure creative theme
   const theme = rawInput
     .replace(/^(请|帮我|给我|我想|需要)?(写|生成|做|创作)?(一个|一部|一段)?(\d+\s*(分钟|分|秒))?(的)?/g, '')
@@ -325,7 +348,8 @@ export async function breakdownScript({ story = '', targetDurationSec = 60, shot
     ? rawInput.split(/[\n。！？!?]+/).map((s) => s.trim()).filter((s) => s.length >= 10 && !/^帮我|^请帮/.test(s))
     : [];
 
-  const charFullNames = characters.length ? characters.map((c) => String(c.name || '').trim()).filter(Boolean) : ['林夏', '陈默'];
+  // 角色只来自角色库；库为空时用中性占位「主角」，绝不回落到演示角色（林夏/陈默）
+  const charFullNames = characters.length ? characters.map((c) => String(c.name || '').trim()).filter(Boolean) : ['主角'];
   const charNames = charFullNames.map((n) => n.split(' · ')[0].trim()).filter(Boolean);
 
   const arcLabels = ['开场定调', '人物登场', '道具特写', '雨巷推进', '密室揭示', '情绪对峙', '高潮转折', '黎明余韵'];
@@ -381,7 +405,7 @@ export async function breakdownScript({ story = '', targetDurationSec = 60, shot
     shotCount: shots.length,
     provider: '本地电影分镜规则引擎',
     mode: 'rules',
-    warning: '当前用规则模板拆解（大模型不可用）。点「AI 拆解分镜」前请确认「模型」页里内置引擎已启动，否则资产只能是库里已有的角色。',
+    warning: '当前用规则模板拆解（大模型不可用）。角色取自角色库（库为空时用「主角」占位，不会自动套用演示角色）；请确认设置里的大模型可用后重新「AI 拆解分镜」。',
     shots,
     // 规则模式也给出资产，避免前端拿到空清单只能回退到资产库默认角色
     assets: {

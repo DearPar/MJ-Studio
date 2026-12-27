@@ -55,12 +55,14 @@ export const AudioPanel: React.FC<Props> = ({ node, onClose }) => {
     { id: 'zh-CN-XiaoyiNeural', label: '晓伊 · 灵动解说女声', lang: 'zh-CN' },
   ]);
   const fileRef = useRef<HTMLInputElement>(null);
+  const [ttsEngineWarning, setTtsEngineWarning] = useState<string | null>(null);
 
   useEffect(() => {
     api
       .getTtsVoices()
       .then((res) => {
         if (res.voices?.length) setTtsVoices(res.voices);
+        setTtsEngineWarning(res.engineWarning || null);
       })
       .catch(() => {});
   }, []);
@@ -247,6 +249,11 @@ export const AudioPanel: React.FC<Props> = ({ node, onClose }) => {
                 <Mic className="h-3.5 w-3.5 text-emerald-400" />
                 <span>AI 神经旁白 / 角色配音 (零显存 · 自动输出 32kHz 立体声)</span>
               </div>
+              {ttsEngineWarning && (
+                <div className="w-full rounded-lg border border-amber-300/40 bg-amber-400/15 px-2.5 py-1.5 text-[11px] leading-relaxed text-amber-100">
+                  ⚠ {ttsEngineWarning}
+                </div>
+              )}
               <div className="flex items-center gap-2">
                 <select
                   value={ttsVoice}

@@ -1,10 +1,11 @@
 import React, { useRef, useState } from 'react';
-import { X, Sparkles, Wand2, Plus, Trash2, Loader2, Film, Users, FileUp, FileSpreadsheet, FileText, Download } from 'lucide-react';
+import { X, Sparkles, Wand2, Plus, Trash2, Loader2, Film, Users, FileUp, FileSpreadsheet, FileText, Download, Table2 } from 'lucide-react';
 import type { CanvasNode, ScriptAssets, ScriptShot, VideoGenMode } from '../../types/canvas';
 import { useStudioStore } from '../../store/studioStore';
 import { api } from '../../services/api';
+import { LOCAL_IMAGE_MODELS, LOCAL_VIDEO_MODELS } from '../../utils/dramaCompiler';
 import { NewBadge } from '../NewBadge';
-import { PenLine, Clapperboard, Boxes } from 'lucide-react';
+import { PenLine, Clapperboard, Boxes, Scissors } from 'lucide-react';
 
 interface Props {
   node: CanvasNode;
@@ -19,9 +20,15 @@ export const ScriptPanel: React.FC<Props> = ({ node, onClose }) => {
   const updateNode = useStudioStore((s) => s.updateNode);
   const characters = useStudioStore((s) => s.characters);
   const spawnStoryboardPipeline = useStudioStore((s) => s.spawnStoryboardPipeline);
+  const spawnStoryboardNode = useStudioStore((s) => s.spawnStoryboardNode);
+  const boardNodes = useStudioStore((s) => s.nodes);
+  const hasStoryboardNode = boardNodes.some(
+    (n) => n.kind === 'storyboard' && n.storyboardData?.sourceNodeId === node.id
+  );
   const spawnAssetPipeline = useStudioStore((s) => s.spawnAssetPipeline);
   const generateAssetImages = useStudioStore((s) => s.generateAssetImages);
   const generateShotVideos = useStudioStore((s) => s.generateShotVideos);
+  const runAutoFilm = useStudioStore((s) => s.runAutoFilm);
   const library = useStudioStore((s) => s.characters);
   const refreshCharacters = useStudioStore((s) => s.refreshCharacters);
   const pushToast = useStudioStore((s) => s.pushToast);
@@ -44,6 +51,8 @@ export const ScriptPanel: React.FC<Props> = ({ node, onClose }) => {
   const [generatingAssets, setGeneratingAssets] = useState(false);
   const [generatingShots, setGeneratingShots] = useState(false);
   const [linkMode, setLinkMode] = useState<'ref' | 'chain'>(scriptData.linkMode || 'ref');
+  const [assetModel, setAssetModel] = useState('h3-image-int8');
+  const [videoModel, setVideoModel] = useState(scriptData.segments?.[0]?.modelPreset || 'h3-cinema-pro');
   const [importingDoc, setImportingDoc] = useState(false);
   const [exportingFmt, setExportingFmt] = useState<null | 'xlsx' | 'docx' | 'pdf'>(null);
   const [importedBadge, setImportedBadge] = useState<string>('');
@@ -77,6 +86,20 @@ export const ScriptPanel: React.FC<Props> = ({ node, onClose }) => {
     } finally {
       setImportingDoc(false);
     }
+  };
+
+  /** 把当前分镜表铺到画布上（生成或更新一个分镜表节点，绑定本脚本节点实时同步） */
+  const handleSpawnStoryboard = () => {
+    updateNode(node.id, {
+      scriptData: { story, targetDurationSec: targetSec, shotCount, shots, assets, linkMode },
+    });
+    spawnStoryboardNode({
+      sourceNodeId: node.id,
+      shots,
+      story,
+      title: node.title,
+    });
+    onClose();
   };
 
   const handleExportDoc = async (fmt: 'xlsx' | 'docx' | 'pdf') => {
@@ -160,8 +183,10 @@ export const ScriptPanel: React.FC<Props> = ({ node, onClose }) => {
       }
       setAssetChecked(fresh);
     }
+    const cur = useStudioStore.getState().nodes.find((n) => n.id === node.id)?.scriptData;
     updateNode(node.id, {
       scriptData: {
+        ...(cur || {}),
         story: nextStory,
         targetDurationSec: nextTarget,
         shotCount: nextCount,
@@ -207,10 +232,88 @@ export const ScriptPanel: React.FC<Props> = ({ node, onClose }) => {
     return { characters: keep('characters'), scenes: keep('scenes'), props: keep('props') };
   };
 
+  /**
+   * 一键智能切分：单一本地模型一次只能生成有限时长（Wan2.2 ≤5s / H3 ≤15s），
+   * 长镜头必须切。这里把超过所选模型上限的镜头按比例拆成多段（台词/画面继承、时长按比例重算），
+   * 并保证拆完后每镜都 ≤ 模型上限，后续「生成全部镜头 / 一键成片」才能一段段排队渲染。
+   */
+  const handleSmartSplit = () => {
+    const cap = LOCAL_VIDEO_MODELS.find((m) => m.id === videoModel);
+    const limit = cap?.maxSec || 5;
+    if (!shots.length) {
+      pushToast('请先「AI 拆解分镜」生成镜头表，再一键切分', 'info');
+      return;
+    }
+    const SPEECH = 3.5; // 字/秒，与后端语速账本同口径
+    const dialogueChars = (s: ScriptShot) =>
+      String(s.dialogue && s.dialogue !== '无' ? s.dialogue : s.dialogueAudio || '')
+        .split('\n')
+        .map((l) => l.replace(/^[^：:]{1,12}[：:]\s*/, '').trim())
+        .filter((l) => l && l !== '无')
+        .join(' ').length;
+    const next: ScriptShot[] = [];
+    let splitCount = 0;
+    for (const s of shots) {
+      const dur = Math.max(1, Number(s.duration) || 5);
+      if (dur <= limit + 1e-6) {
+        next.push({ ...s, shotNumber: next.length + 1 });
+        continue;
+      }
+      // 超上限：按「台词实需时长」与「时长比例」取最大者定每段长度，保证台词不被截断
+      const needSec = Math.max(dur, Math.ceil(dialogueChars(s) / SPEECH) + 1.5);
+      const parts = Math.ceil(needSec / limit);
+      const per = Math.max(1, Math.floor((needSec / parts) * 2) / 2); // 0.5s 粒度
+      const chars = dialogueChars(s);
+      // 台词按字数比例分摊到各段（末段兜底剩余），画面/光影/音效/站位继承
+      const lineRange = (p: number): [number, number] => {
+        if (p === parts - 1) return [Math.floor((chars * (p * per)) / needSec), chars];
+        return [Math.floor((chars * (p * per)) / needSec), Math.floor((chars * ((p + 1) * per)) / needSec)];
+      };
+      for (let p = 0; p < parts; p += 1) {
+        const [takeFrom, takeTo] = lineRange(p);
+        const lines = String(s.dialogue && s.dialogue !== '无' ? s.dialogue : s.dialogueAudio || '')
+          .split('\n')
+          .map((l) => l.trim())
+          .filter(Boolean);
+        const joined = lines.join(' ');
+        const slice = joined.slice(takeFrom, takeTo).trim();
+        const dSec = p === parts - 1 ? Math.max(1, Number((needSec - p * per).toFixed(1))) : per;
+        next.push({
+          ...s,
+          id: `${s.id}-part${p + 1}`,
+          shotNumber: next.length + 1,
+          duration: dSec,
+          arc: `${s.arc || '推进'}·${p + 1}`,
+          visual: `${s.visual || ''}${p > 0 ? '（承接上一段结尾动作与站位，继续推进）' : ''}`,
+          dialogue: slice || '无',
+          dialogueAudio: slice || s.dialogueAudio || '',
+          h3Prompt: `${s.h3Prompt || ''}${p > 0 ? ' [续接上一段，保持动作与站位连续]' : ''}`,
+          groupId: undefined,
+          groupTitle: undefined,
+        });
+      }
+      splitCount += 1;
+    }
+    const totalSec = next.reduce((a, b) => a + Number(b.duration || 5), 0);
+    syncData(next, story, Math.round(totalSec), next.length);
+    pushToast(
+      `已按「${cap?.label || videoModel}」上限 ${limit}s 切分：${shots.length} 镜 → ${next.length} 镜（拆分 ${splitCount} 个长镜头），总时长 ${Math.round(totalSec)}s`,
+      'success'
+    );
+  };
+
   const handleBreakdown = async () => {
     setBreaking(true);
     try {
-      const res = await api.storyboardBreakdown({ story, targetDurationSec: targetSec, shotCount });
+      // 如果已经做过制作计划（锁项/风格锚点），分镜严格按锁项生成
+      const existingPlan = useStudioStore.getState().nodes.find((n) => n.id === node.id)?.scriptData?.productionPlan;
+      const res = await api.storyboardBreakdown({
+        story,
+        targetDurationSec: targetSec,
+        shotCount,
+        styleHint: styleHint.trim() || undefined,
+        plan: (existingPlan as unknown as Record<string, unknown>) || null,
+      });
       const parsed = (res.shots || []) as unknown as ScriptShot[];
       const nextAssets: ScriptAssets = res.assets || { characters: [], scenes: [], props: [] };
       syncData(parsed, story || res.title, res.totalDurationSec, parsed.length, nextAssets);
@@ -244,6 +347,8 @@ export const ScriptPanel: React.FC<Props> = ({ node, onClose }) => {
             title: node.title,
             originNodeId: node.id,
             linkMode,
+            assetModelPreset: assetModel,
+            videoModelPreset: videoModel,
           });
         }, 350);
       } else if (parsed.length) {
@@ -287,7 +392,7 @@ export const ScriptPanel: React.FC<Props> = ({ node, onClose }) => {
     const picked = selectedAssets();
     const hasAssets = picked.characters.length + picked.scenes.length + picked.props.length > 0;
     if (hasAssets) {
-      spawnAssetPipeline({ story, shots, assets: picked, title: node.title, originNodeId: node.id, linkMode });
+      spawnAssetPipeline({ story, shots, assets: picked, title: node.title, originNodeId: node.id, linkMode, assetModelPreset: assetModel, videoModelPreset: videoModel });
     } else {
       spawnStoryboardPipeline(story, shots, node.id);
     }
@@ -302,7 +407,7 @@ export const ScriptPanel: React.FC<Props> = ({ node, onClose }) => {
       let count = await generateShotVideos(node.id, linkMode);
       if (!count) {
         const picked = selectedAssets();
-        spawnAssetPipeline({ story, shots, assets: picked, title: node.title, originNodeId: node.id, linkMode });
+        spawnAssetPipeline({ story, shots, assets: picked, title: node.title, originNodeId: node.id, linkMode, assetModelPreset: assetModel, videoModelPreset: videoModel });
         await new Promise((r) => setTimeout(r, 400));
         count = await generateShotVideos(node.id, linkMode);
       }
@@ -319,7 +424,7 @@ export const ScriptPanel: React.FC<Props> = ({ node, onClose }) => {
       let count = await generateAssetImages(node.id);
       if (!count) {
         const picked = selectedAssets();
-        spawnAssetPipeline({ story, shots, assets: picked, title: node.title, originNodeId: node.id, linkMode });
+        spawnAssetPipeline({ story, shots, assets: picked, title: node.title, originNodeId: node.id, linkMode, assetModelPreset: assetModel, videoModelPreset: videoModel });
         await new Promise((r) => setTimeout(r, 400));
         count = await generateAssetImages(node.id);
       }
@@ -327,6 +432,29 @@ export const ScriptPanel: React.FC<Props> = ({ node, onClose }) => {
     } finally {
       setGeneratingAssets(false);
     }
+  };
+
+  /** 一键成片：剧本 → 制作计划 → 分镜 → 资产锚点/资产图 → 镜头视频 → 配音配乐 → 成片，全部落画布节点 */
+  const handleAutoFilm = () => {
+    const text = story.trim();
+    if (!text) {
+      pushToast('请先输入故事梗概或完整剧本', 'info');
+      return;
+    }
+    const cur = useStudioStore.getState().nodes.find((n) => n.id === node.id)?.scriptData;
+    updateNode(node.id, { scriptData: { ...(cur || { story: text, targetDurationSec: targetSec, shotCount, shots: [] }), story: text, linkMode } });
+    onClose();
+    void runAutoFilm({
+      scriptNodeId: node.id,
+      story: text,
+      styleHint: styleHint.trim(),
+      shotCount,
+      targetDurationSec: targetSec,
+      linkMode,
+      voice: 'zh-CN-YunxiNeural',
+      assetModelPreset: assetModel,
+      videoModelPreset: videoModel,
+    });
   };
 
   return (
@@ -501,23 +629,74 @@ export const ScriptPanel: React.FC<Props> = ({ node, onClose }) => {
                   </label>
                 </div>
 
-                <div className="flex gap-2">
+                <div className="mt-2 grid grid-cols-2 gap-2.5 text-[11px]">
+                  <label className="block" title="仅本机已安装的本地生图模型（ComfyUI）">
+                    <span className="text-zinc-400">资产生图模型（本地）</span>
+                    <select
+                      value={assetModel}
+                      onChange={(e) => setAssetModel(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-white/[0.08] bg-[#222225] px-2 py-1.5 text-[11px] text-zinc-100 outline-none"
+                    >
+                      {LOCAL_IMAGE_MODELS.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label} · {m.steps}步
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="block" title="仅本机已安装的本地视频模型（ComfyUI）">
+                    <span className="text-zinc-400">分镜视频模型（本地）</span>
+                    <select
+                      value={videoModel}
+                      onChange={(e) => setVideoModel(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-white/[0.08] bg-[#222225] px-2 py-1.5 text-[11px] text-zinc-100 outline-none"
+                    >
+                      {LOCAL_VIDEO_MODELS.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                {(() => {
+                  const cap = LOCAL_VIDEO_MODELS.find((m) => m.id === videoModel);
+                  return cap ? (
+                    <div className="mt-1.5 text-[10px] leading-snug text-zinc-500">
+                      {cap.brief}
+                      {cap.nativeAudio ? ' · 对白由视频原生生成为主，不重复叠 TTS' : ' · 无原生音轨，自动走对齐配音 + 字幕'}
+                    </div>
+                  ) : null;
+                })()}
+
+                <div className="flex flex-col gap-2">
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={breaking}
+                      onClick={handleBreakdown}
+                      className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-sky-500/20 border border-sky-400/40 py-2 text-[12.5px] font-medium text-sky-200 hover:bg-sky-500/30 hover:text-white"
+                    >
+                      {breaking ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+                      <span>AI 拆解分镜 + 抽资产</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSpawnCanvas}
+                      className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-zinc-100 py-2 text-[12.5px] font-semibold text-zinc-950 hover:bg-white"
+                    >
+                      <Wand2 className="h-4 w-4" />
+                      <span>按资产铺画布</span>
+                    </button>
+                  </div>
                   <button
                     type="button"
-                    disabled={breaking}
-                    onClick={handleBreakdown}
-                    className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-sky-500/20 border border-sky-400/40 py-2 text-[12.5px] font-medium text-sky-200 hover:bg-sky-500/30 hover:text-white"
+                    onClick={handleAutoFilm}
+                    title="AI 全流程：剧本 → 制作计划 → 分镜 → 资产锚点/资产图 → 镜头视频 → 配音+配乐 → 精剪成片，每一步都在画布生成节点"
+                    className="flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-500/80 via-fuchsia-500/75 to-sky-500/80 py-2 text-[12.5px] font-semibold text-white shadow-lg shadow-fuchsia-500/10 hover:brightness-110"
                   >
-                    {breaking ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-                    <span>AI 拆解分镜 + 抽资产</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleSpawnCanvas}
-                    className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-zinc-100 py-2 text-[12.5px] font-semibold text-zinc-950 hover:bg-white"
-                  >
-                    <Wand2 className="h-4 w-4" />
-                    <span>按资产铺画布</span>
+                    <Film className="h-4 w-4" />
+                    <span>一键成片 · AI 全流程（6 步全部落画布）</span>
                   </button>
                 </div>
               </div>
@@ -682,6 +861,15 @@ export const ScriptPanel: React.FC<Props> = ({ node, onClose }) => {
                   </div>
                   <button
                     type="button"
+                    onClick={handleSpawnStoryboard}
+                    title="把当前分镜表作为一个节点摆到画布上，并随本脚本节点实时同步更新"
+                    className="flex items-center gap-1 rounded-lg border border-sky-400/35 bg-sky-500/15 px-2.5 py-1 text-[11px] font-medium text-sky-200 hover:bg-sky-500/25"
+                  >
+                    <Table2 className="h-3 w-3" />
+                    {hasStoryboardNode ? '同步分镜表到画布' : '生成分镜表到画布'}
+                  </button>
+                  <button
+                    type="button"
                     disabled={generatingShots}
                     onClick={handleGenerateShots}
                     title="按当前衔接方式提交全部镜头渲染（首尾帧连续会串行排队）"
@@ -689,6 +877,15 @@ export const ScriptPanel: React.FC<Props> = ({ node, onClose }) => {
                   >
                     {generatingShots ? <Loader2 className="h-3 w-3 animate-spin" /> : <Clapperboard className="h-3 w-3" />}
                     {generatingShots ? '提交中…' : '生成全部镜头'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSmartSplit}
+                    title={`单一模型一次只能生成有限时长：按当前所选模型上限 ${LOCAL_VIDEO_MODELS.find((m) => m.id === videoModel)?.maxSec || 5}s 自动把长镜头切成多段（台词按字数分摊、画面继承），切完即可逐段排队渲染`}
+                    className="flex items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-500/15 px-2.5 py-1 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25"
+                  >
+                    <Scissors className="h-3 w-3" />
+                    一键智能切分
                   </button>
                   <button
                     type="button"

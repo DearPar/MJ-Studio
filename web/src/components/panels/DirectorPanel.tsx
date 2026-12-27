@@ -259,7 +259,7 @@ export const DirectorPanel: React.FC<Props> = ({ node, onClose }) => {
         actors: [
           {
             id: 'a1',
-            name: '骨骼角色 A (林夏)',
+            name: '骨骼角色 A',
             color: '#38bdf8',
             x: -0.75,
             y: 0,
@@ -271,7 +271,7 @@ export const DirectorPanel: React.FC<Props> = ({ node, onClose }) => {
           },
           {
             id: 'a2',
-            name: '骨骼角色 B (陈默)',
+            name: '骨骼角色 B',
             color: '#f59e0b',
             x: 0.85,
             y: 0,

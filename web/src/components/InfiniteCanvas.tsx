@@ -61,6 +61,7 @@ export const InfiniteCanvas: React.FC = () => {
   const toolMode = useStudioStore((s) => s.toolMode);
   const expandedPanelNodeId = useStudioStore((s) => s.expandedPanelNodeId);
   const toasts = useStudioStore((s) => s.toasts);
+  const pipelineRun = useStudioStore((s) => s.pipelineRun);
   const projectName = useStudioStore((s) => s.projectName);
 
   const setViewport = useStudioStore((s) => s.setViewport);
@@ -1102,6 +1103,34 @@ export const InfiniteCanvas: React.FC = () => {
 
       {/* Subtle Floating Toasts (top-right below TopHeader so they never overlap CanvasMinimap, AgentDrawer, or modal buttons) */}
       <div className="pointer-events-none fixed top-[58px] right-5 z-[95] flex flex-col items-end gap-2">
+        {pipelineRun && (pipelineRun.running || pipelineRun.stage === '失败') && (
+          <div className="pointer-events-auto w-[320px] rounded-xl border border-violet-400/35 bg-[#171420]/95 px-3.5 py-2.5 text-[12px] text-violet-100 shadow-xl backdrop-blur-xl">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium">
+                {pipelineRun.stage === '失败' ? '一键成片 · 失败' : '一键成片 · AI 全流程进行中'}
+              </span>
+              <span className="shrink-0 text-[11px] text-violet-300/80">
+                {pipelineRun.step}/{pipelineRun.total} · {pipelineRun.stage}
+              </span>
+            </div>
+            <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/10">
+              <div
+                className={`h-full rounded-full transition-all duration-500 ${
+                  pipelineRun.stage === '失败' ? 'bg-rose-400' : 'bg-violet-400'
+                }`}
+                style={{
+                  width: `${Math.max(
+                    4,
+                    pipelineRun.stage === '失败'
+                      ? 100
+                      : Math.round((pipelineRun.step / Math.max(1, pipelineRun.total)) * 100)
+                  )}%`,
+                }}
+              />
+            </div>
+            <div className="mt-1.5 break-words text-[11px] leading-snug text-violet-200/85">{pipelineRun.message}</div>
+          </div>
+        )}
         {toasts.map((t) => (
           <div
             key={t.id}

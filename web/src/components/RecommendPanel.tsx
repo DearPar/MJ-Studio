@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -9,7 +9,12 @@ import {
   ServerCog,
 } from 'lucide-react';
 import { useRecommendation } from '../hooks/useHardware';
+import { api } from '../services/api';
 import { useStudioStore } from '../store/studioStore';
+import type { RecommendModel } from '../types/canvas';
+
+type GenCatalog = Awaited<ReturnType<typeof api.getGenModels>>;
+type GenItem = GenCatalog['items'][number];
 
 const LEVEL_LABEL: Record<string, string> = {
   ok: '可运行',
@@ -25,6 +30,70 @@ const LEVEL_LABEL: Record<string, string> = {
 export const RecommendPanel: React.FC = () => {
   const { data, loading, error, refresh } = useRecommendation();
   const pushToast = useStudioStore((s) => s.pushToast);
+
+  // 生成模型下载状态：与「设置 → 生成引擎」同一套 /api/gen-models（ModelScope 国内镜像直连）
+  const [gen, setGen] = useState<GenCatalog | null>(null);
+  const [genBusy, setGenBusy] = useState<string | null>(null);
+  const [genError, setGenError] = useState('');
+  const prevDownloadingRef = useRef<Set<string>>(new Set());
+
+  const loadGen = useCallback(async () => {
+    try {
+      setGen(await api.getGenModels());
+    } catch {
+      /* 后端未就绪时静默失败，下次轮询补上 */
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadGen();
+  }, [loadGen]);
+
+  const anyDownloading = !!gen?.items.some((g) => g.download?.status === 'downloading');
+  useEffect(() => {
+    if (!anyDownloading) return;
+    const timer = setInterval(() => void loadGen(), 1500);
+    return () => clearInterval(timer);
+  }, [anyDownloading, loadGen]);
+
+  // 下载状态从「下载中」脱离时：提示成功/失败，并刷新已装状态
+  useEffect(() => {
+    const items = gen?.items || [];
+    const now = new Set(items.filter((g) => g.download?.status === 'downloading').map((g) => g.id));
+    const prev = prevDownloadingRef.current;
+    prevDownloadingRef.current = now;
+    if (prev.size === 0) return;
+    let changed = false;
+    for (const id of prev) {
+      if (now.has(id)) continue;
+      changed = true;
+      const g = items.find((x) => x.id === id);
+      if (g?.installed) pushToast(`模型下载完成：${g.name}`, 'success');
+      else if (g?.download?.status === 'error') pushToast(`下载失败：${g.download.error || g.name}`, 'error');
+    }
+    if (changed) {
+      void loadGen();
+      void refresh();
+    }
+  }, [gen, loadGen, refresh, pushToast]);
+
+  const handleDownload = async (m: RecommendModel) => {
+    const ids = m.genIds || [];
+    if (ids.length === 0) return;
+    setGenBusy(m.variant);
+    setGenError('');
+    try {
+      for (const id of ids) await api.downloadGenModel(id);
+      pushToast(`开始下载 ${m.family} · ${m.variant}`, 'success');
+      await loadGen();
+    } catch (err) {
+      const msg = (err as Error).message || String(err);
+      setGenError(msg);
+      pushToast(`下载启动失败：${msg}`, 'error');
+    } finally {
+      setGenBusy(null);
+    }
+  };
 
   const handleRefresh = async () => {
     try {
@@ -118,40 +187,85 @@ export const RecommendPanel: React.FC = () => {
               </tr>
             </thead>
             <tbody>
-              {data.models.map((m) => (
-                <tr key={`${m.family}-${m.variant}`} className="border-t border-white/[0.05]">
-                  <td className="px-3 py-1.5 text-zinc-300">{m.family}</td>
-                  <td className="px-3 py-1.5 text-zinc-100">{m.variant}</td>
-                  <td className="px-3 py-1.5 text-right font-mono text-zinc-400 tabular-nums">{m.sizeGB} GB</td>
-                  <td className="px-3 py-1.5 text-zinc-400">{m.for}</td>
-                  <td className="px-3 py-1.5 text-zinc-400">
-                    {m.fit}
-                    {m.notRecommended && (
-                      <span className="ml-1.5 rounded bg-rose-500/15 px-1.5 py-0.5 text-[9.5px] text-rose-300">不推荐</span>
-                    )}
-                  </td>
-                  <td className="px-3 py-1.5">
-                    {m.installed ? (
-                      <span className="flex items-center gap-1 text-emerald-300">
-                        <CheckCircle2 className="h-3 w-3" /> 已装
-                      </span>
-                    ) : (
-                      <a
-                        href={`https://www.modelscope.cn/search?search=${encodeURIComponent(m.variant.split(' ')[0])}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="flex items-center gap-1 text-amber-300 hover:text-amber-200"
-                      >
-                        <Download className="h-3 w-3" /> 待下载
-                        <ExternalLink className="h-2.5 w-2.5 opacity-70" />
-                      </a>
-                    )}
-                  </td>
-                </tr>
-              ))}
+              {data.models.map((m) => {
+                const genIds = m.genIds || [];
+                const genItems = genIds
+                  .map((id) => gen?.items.find((g) => g.id === id))
+                  .filter(Boolean) as GenItem[];
+                const installed = !!m.installed || (genItems.length > 0 && genItems.every((g) => g.installed));
+                const downloadingItem = genItems.find((g) => g.download?.status === 'downloading');
+                const failedItem = genItems.find((g) => g.download?.status === 'error' && !g.installed);
+                const busyThis = genBusy === m.variant;
+                const pct = downloadingItem?.download?.percent ?? null;
+                const dl = downloadingItem?.download;
+                return (
+                  <tr key={`${m.family}-${m.variant}`} className="border-t border-white/[0.05]">
+                    <td className="px-3 py-1.5 text-zinc-300">{m.family}</td>
+                    <td className="px-3 py-1.5 text-zinc-100">{m.variant}</td>
+                    <td className="px-3 py-1.5 text-right font-mono text-zinc-400 tabular-nums">{m.sizeGB} GB</td>
+                    <td className="px-3 py-1.5 text-zinc-400">{m.for}</td>
+                    <td className="px-3 py-1.5 text-zinc-400">
+                      {m.fit}
+                      {m.notRecommended && (
+                        <span className="ml-1.5 rounded bg-rose-500/15 px-1.5 py-0.5 text-[9.5px] text-rose-300">不推荐</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-1.5">
+                      {installed ? (
+                        <span className="flex items-center gap-1 whitespace-nowrap text-emerald-300">
+                          <CheckCircle2 className="h-3 w-3" /> 已装
+                        </span>
+                      ) : downloadingItem ? (
+                        <div className="min-w-[86px]">
+                          <div className="flex items-center gap-1 whitespace-nowrap text-[10.5px] text-emerald-300 tabular-nums">
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                            下载中 {pct != null ? `${pct.toFixed(0)}%` : ''}
+                          </div>
+                          <div className="mt-0.5 h-1 overflow-hidden rounded bg-white/10">
+                            <div className="h-full rounded bg-emerald-400/70" style={{ width: `${Math.max(1, pct || 0)}%` }} />
+                          </div>
+                          <div className="mt-0.5 whitespace-nowrap text-[9px] text-zinc-500 tabular-nums">
+                            {dl ? `${(dl.received / 1024 ** 3).toFixed(1)}/${(dl.total / 1024 ** 3).toFixed(1)}GB` : ''}
+                            {dl?.speedMBps ? ` · ${dl.speedMBps}MB/s` : ''}
+                          </div>
+                        </div>
+                      ) : genIds.length > 0 ? (
+                        <button
+                          type="button"
+                          disabled={genBusy !== null}
+                          onClick={() => void handleDownload(m)}
+                          title={failedItem ? `上次下载失败：${failedItem.download?.error || ''}（点击重试）` : '一键下载到 ComfyUI models 目录（ModelScope 国内镜像，断点续传）'}
+                          className={`flex items-center gap-1 whitespace-nowrap rounded-lg border px-2 py-0.5 text-[10.5px] disabled:opacity-60 ${
+                            failedItem
+                              ? 'border-rose-400/40 bg-rose-500/10 text-rose-200 hover:bg-rose-500/20'
+                              : 'border-amber-400/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20'
+                          }`}
+                        >
+                          {busyThis ? <Loader2 className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}
+                          {failedItem ? '重试下载' : '一键下载'}
+                        </button>
+                      ) : (
+                        <a
+                          href={`https://www.modelscope.cn/search?search=${encodeURIComponent(m.variant.split(' ')[0])}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="flex items-center gap-1 whitespace-nowrap text-amber-300 hover:text-amber-200"
+                        >
+                          <Download className="h-3 w-3" /> 待下载
+                          <ExternalLink className="h-2.5 w-2.5 opacity-70" />
+                        </a>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
+        {genError ? <div className="mt-1.5 break-all text-[10.5px] text-rose-300">下载启动失败：{genError}</div> : null}
+        {anyDownloading ? (
+          <div className="mt-1.5 text-[10.5px] text-emerald-300/90">模型正在后台下载，可关闭弹窗让它在后台继续；完成后这里会自动显示「已装」。</div>
+        ) : null}
       </div>
 
       {/* 推荐工作流 */}

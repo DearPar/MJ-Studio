@@ -106,7 +106,7 @@ export const VIDEO_MODEL_PRESETS = [
   { id: 'h3-fl2va-turbo4', label: 'MiniMax H3 · 4步极速抽卡', tag: '抽卡测构图', steps: 4, desc: '本地 FL2VA 4 步极速抽卡，仅推荐用于快速测提示词' },
   { id: 'h3-hybrid', label: 'H3 Hybrid · 双模融合', tag: 'FL2VA+Ref', steps: 8, desc: '本地 b25-49 INT8 融合权重，兼顾首尾帧与参考一致性' },
   { id: 'wan22-5b', label: '万相 Wan2.2 · 5B 文生/图生', tag: '无音轨 · 轻量', steps: 20, desc: '本机 wan2.2_ti2v_5B_fp16 (9.3G) + umt5 文本编码器 + wan2.2_vae；uni_pc 20步 / cfg5 / shift8；默认 832×480 · 2s（49帧）24fps，无音轨；仅支持文生视频与首帧图生（多图参考/首尾帧自动退化为首帧）' },
-  { id: 'wan22-14b-fast', label: '万相 Wan2.2 · 14B 4步快速', tag: '首尾帧 · 需40G+', steps: 4, desc: 'high+low 双 fp8（约 28.5G）+ lightx2v 4步 LoRA ×2；euler/simple · cfg1 · shift5；16fps，默认 832×480 · 5s；支持文生 / 图生 / 首尾帧接续，无音轨；需先下载 14B 权重与 wan_2.1_vae' },
+  { id: 'wan22-14b-fast', label: '万相 Wan2.2 · 14B 4步快速', tag: '首尾帧 · 需40G+', steps: 4, desc: 'high+low 双 fp8（约 28.5G）+ lightx2v 4步 LoRA ×2；euler/simple · cfg1 · shift5；16fps，默认 832×480 · 5s；支持文生 / 图生 / 首尾帧接续，无音轨；模型中心「Wan2.2 A14B」一键下载全部权重（Apache 2.0 可商用）' },
   { id: 'wan22-14b-quality', label: '万相 Wan2.2 · 14B 20步原版', tag: '高画质 · 需40G+', steps: 20, desc: 'high+low 双 fp8 无蒸馏 LoRA：0-10 高噪 + 10-20 低噪两段采样；euler/simple · cfg4 · shift8；其余同 4步档，动态更足、耗时约 5 倍' },
 ];
 
@@ -115,6 +115,8 @@ export const IMAGE_MODEL_PRESETS = [
   { id: 'moss-sft-bf16-hq', label: 'MOSS BF16 + 观澜 · 电影生图', tag: '电影首帧推荐', steps: 32, desc: 'BF16 全精度 + 观澜电影质感 LoRA + Qwen3.5 9B INT8 + 全精度 Flux2 VAE，给 H3 做高质量首帧锚点' },
   { id: 'moss-sft-bf16', label: 'MOSS Image · BF16', tag: '文生图全精', steps: 25, desc: '本机 9.47G 全精度 BF16 + Flux2 VAE，原生无滤镜高写实' },
   { id: 'h3-image-int8', label: 'MiniMax H3 Image', tag: '文生/图生双能', steps: 16, desc: '本机 19.54G 原生模型，同时支持高质量文生图 (T2I) 与 <Picture 1..N> 图生图编辑' },
+  { id: 'z-image-turbo', label: 'Z-Image Turbo · 8步极速', tag: '中文准 · 可商用', steps: 8, desc: '本机 11.46G BF16 + Qwen3-4B + ae VAE；8步 res_multistep/simple · cfg1 · shift3；中英文字准确、出图快，适合短剧批量资产与分镜预演（Apache 2.0）' },
+  { id: 'qwen-image', label: 'Qwen-Image · 20B 中文最强', tag: '文字/海报', steps: 20, desc: '本机 19G fp8 + Qwen2.5-VL 7B fp8 + 专用 VAE；euler/simple · cfg2.5 · shift3.1；中文小字/招牌/海报最稳（Apache 2.0），单张较慢' },
 ];
 
 export const PROMPT_TEMPLATES = [
@@ -242,4 +244,5 @@ export const NODE_DEFAULTS: Record<NodeKind, { title: string; width: number; hei
   audio: { title: '音频节点', width: 330, height: 170 },
   skill: { title: 'Skill 技能', width: 332, height: 226 },
   lora: { title: 'LoRA 权重', width: 332, height: 230 },
+  storyboard: { title: '分镜表', width: 800, height: 500 },
 };

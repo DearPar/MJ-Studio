@@ -17,6 +17,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { downloadWithResume } from './modelHub.js';
+import { STUDIO_CONFIG, resolveDepsDir, isWritableDir } from './config.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '../..');
@@ -29,6 +30,8 @@ const REPO_H3 = 'Comfy-Org/MiniMax-H3';
 const REPO_H3I = 'Comfy-Org/MiniMax-H3-Image';
 const REPO_MOSS = 'Comfy-Org/MOSS-Image';
 const REPO_SR = 'Comfy-Org/SeedVR2';
+const REPO_ZIMAGE = 'Comfy-Org/z_image_turbo';
+const REPO_QWEN_IMG = 'Comfy-Org/Qwen-Image_ComfyUI';
 
 export const GEN_CATALOG = [
   {
@@ -57,6 +60,135 @@ export const GEN_CATALOG = [
         repo: REPO_WAN,
         repoPath: 'split_files/vae/wan2.2_vae.safetensors',
         sizeGB: 1.31,
+      },
+    ],
+  },
+  {
+    id: 'z-image-turbo',
+    name: 'Z-Image Turbo（6B 文生图 · 8步极速）',
+    desc: '阿里通义 6B S3-DiT 蒸馏模型，Apache 2.0 可商用；8 步出图、中英文字准确，适合短剧批量资产与分镜预演（BF16 主模型 + Qwen3-4B 编码器 + ae VAE）',
+    minVram: 16,
+    files: [
+      {
+        dir: 'diffusion_models',
+        file: 'z_image_turbo_bf16.safetensors',
+        repo: REPO_ZIMAGE,
+        repoPath: 'split_files/diffusion_models/z_image_turbo_bf16.safetensors',
+        sizeGB: 11.46,
+      },
+      {
+        dir: 'text_encoders',
+        file: 'qwen_3_4b.safetensors',
+        repo: REPO_ZIMAGE,
+        repoPath: 'split_files/text_encoders/qwen_3_4b.safetensors',
+        sizeGB: 7.49,
+      },
+      {
+        dir: 'vae',
+        file: 'ae.safetensors',
+        repo: REPO_ZIMAGE,
+        repoPath: 'split_files/vae/ae.safetensors',
+        sizeGB: 0.31,
+      },
+    ],
+  },
+  {
+    id: 'qwen-image',
+    name: 'Qwen-Image（20B 文生图 · 中文文字最强）',
+    desc: '通义千问 20B MMDiT，Apache 2.0 可商用；海报级中文/多语言文字渲染；fp8 主模型 + Qwen2.5-VL 7B 编码器 + 专用 VAE',
+    minVram: 24,
+    files: [
+      {
+        dir: 'diffusion_models',
+        file: 'qwen_image_fp8_e4m3fn.safetensors',
+        repo: REPO_QWEN_IMG,
+        repoPath: 'split_files/diffusion_models/qwen_image_fp8_e4m3fn.safetensors',
+        sizeGB: 19.03,
+      },
+      {
+        dir: 'text_encoders',
+        file: 'qwen_2.5_vl_7b_fp8_scaled.safetensors',
+        repo: REPO_QWEN_IMG,
+        repoPath: 'split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors',
+        sizeGB: 8.74,
+      },
+      {
+        dir: 'vae',
+        file: 'qwen_image_vae.safetensors',
+        repo: REPO_QWEN_IMG,
+        repoPath: 'split_files/vae/qwen_image_vae.safetensors',
+        sizeGB: 0.24,
+      },
+    ],
+  },
+  {
+    id: 'wan22-14b',
+    name: 'Wan2.2 A14B 视频（文生 / 图生 / 首尾帧）',
+    desc: '万相 27B MoE（14B 激活）双专家 high+low 两段采样，Apache 2.0 可商用；含 t2v + i2v 四个 fp8 主模型、Wan2.1 VAE 与 lightx2v 4 步加速 LoRA ×4；文本编码器复用已装 umt5',
+    minVram: 40,
+    files: [
+      {
+        dir: 'diffusion_models',
+        file: 'wan2.2_t2v_high_noise_14B_fp8_scaled.safetensors',
+        repo: REPO_WAN,
+        repoPath: 'split_files/diffusion_models/wan2.2_t2v_high_noise_14B_fp8_scaled.safetensors',
+        sizeGB: 13.31,
+      },
+      {
+        dir: 'diffusion_models',
+        file: 'wan2.2_t2v_low_noise_14B_fp8_scaled.safetensors',
+        repo: REPO_WAN,
+        repoPath: 'split_files/diffusion_models/wan2.2_t2v_low_noise_14B_fp8_scaled.safetensors',
+        sizeGB: 13.31,
+      },
+      {
+        dir: 'diffusion_models',
+        file: 'wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors',
+        repo: REPO_WAN,
+        repoPath: 'split_files/diffusion_models/wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors',
+        sizeGB: 13.31,
+      },
+      {
+        dir: 'diffusion_models',
+        file: 'wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors',
+        repo: REPO_WAN,
+        repoPath: 'split_files/diffusion_models/wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors',
+        sizeGB: 13.31,
+      },
+      {
+        dir: 'vae',
+        file: 'wan_2.1_vae.safetensors',
+        repo: REPO_WAN,
+        repoPath: 'split_files/vae/wan_2.1_vae.safetensors',
+        sizeGB: 0.24,
+      },
+      {
+        dir: 'loras/Wan2.2',
+        file: 'wan2.2_t2v_lightx2v_4steps_lora_v1.1_high_noise.safetensors',
+        repo: REPO_WAN,
+        repoPath: 'split_files/loras/wan2.2_t2v_lightx2v_4steps_lora_v1.1_high_noise.safetensors',
+        sizeGB: 1.14,
+      },
+      {
+        dir: 'loras/Wan2.2',
+        file: 'wan2.2_t2v_lightx2v_4steps_lora_v1.1_low_noise.safetensors',
+        repo: REPO_WAN,
+        repoPath: 'split_files/loras/wan2.2_t2v_lightx2v_4steps_lora_v1.1_low_noise.safetensors',
+        sizeGB: 1.14,
+      },
+      {
+        dir: 'loras/Wan2.2',
+        file: 'wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors',
+        repo: REPO_WAN,
+        repoPath: 'split_files/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors',
+        sizeGB: 1.14,
+      },
+      {
+        dir: 'loras/Wan2.2',
+        file: 'wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors',
+        repo: REPO_WAN,
+        repoPath: 'split_files/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors',
+        sizeGB: 1.14,
       },
     ],
   },
@@ -313,11 +445,15 @@ function fileUrl(f) {
   return `${MIRROR}/${f.repo}/repo?Revision=master&FilePath=${encodeURIComponent(f.repoPath)}`;
 }
 
-/** ComfyUI models 目录候选：env 优先 → 包内本地 ComfyUI → 常见 WSL 路径 */
+/** ComfyUI models 目录候选：env 优先 → 内存里已安装的 ComfyUI → 可写依赖目录 → 包内本地 ComfyUI → 常见 WSL 路径 */
 function modelsDirCandidates() {
   const list = [];
   if (process.env.COMFYUI_MODELS_DIR) list.push(process.env.COMFYUI_MODELS_DIR);
   if (process.env.COMFYUI_DIR) list.push(path.join(process.env.COMFYUI_DIR, 'models'));
+  // 依赖安装器装完只更新内存里的 STUDIO_CONFIG.comfyDir（Program Files 下 .env 写不进），必须一并纳入
+  if (STUDIO_CONFIG.comfyDir) list.push(path.join(STUDIO_CONFIG.comfyDir, 'models'));
+  const userDeps = path.join(resolveDepsDir(), 'ComfyUI', 'models');
+  if (userDeps !== path.join(ROOT, 'deps', 'ComfyUI', 'models')) list.push(userDeps);
   list.push(path.join(ROOT, 'deps', 'ComfyUI', 'models'));
 
   const homeUser = (() => {
@@ -338,30 +474,35 @@ function modelsDirCandidates() {
 
 let cachedDir = undefined;
 
-/** 找到真实可用的 ComfyUI models 目录（含 diffusion_models 等子目录才算真目录） */
+/**
+ * 找到真实可用的 ComfyUI models 目录（含 diffusion_models 等子目录才算真目录）。
+ * 只缓存「命中的可写目录」：找不到不缓存，装完 ComfyUI 后无需重启即可下载；
+ * 多个候选同时存在时优先选可写的（Program Files 下的旧目录只读，写不进去）。
+ */
 export function resolveComfyModelsDir() {
-  if (cachedDir !== undefined) return cachedDir;
+  if (cachedDir) return cachedDir;
+  const existing = [];
   for (const d of modelsDirCandidates()) {
     try {
-      if (fs.existsSync(path.join(d, 'diffusion_models'))) {
-        cachedDir = d;
-        return d;
-      }
+      if (fs.existsSync(path.join(d, 'diffusion_models'))) existing.push(d);
     } catch {
       /* UNC 不可达（WSL 没起）时忽略 */
     }
   }
+  for (const d of existing) {
+    if (isWritableDir(d)) {
+      cachedDir = d;
+      return d;
+    }
+  }
+  if (existing.length) return existing[0];
   for (const d of modelsDirCandidates()) {
     try {
-      if (fs.existsSync(d)) {
-        cachedDir = d;
-        return d;
-      }
+      if (fs.existsSync(d)) return d;
     } catch {
       /* ignore */
     }
   }
-  cachedDir = null;
   return null;
 }
 

@@ -11,8 +11,10 @@
  */
 import { breakdownScript } from './scriptEngine.js';
 import { chatComplete } from './llmClient.js';
+import { buildBoardSystem, applyShotGroups, composeShotPrompt } from './dramaRules.js';
 
-const MAX_SHOTS = 12;
+// 与前端「拆解镜头数」上限保持一致（24 镜 3 分钟短片），此前写死 12 会把用户的 24 镜请求截半
+const MAX_SHOTS = 24;
 
 // ---------------------------------------------------------------- 工具
 /** 从可能夹带说明文字的模型输出里抽出第一个完整 JSON 对象（括号配平，忽略字符串内的括号） */
@@ -56,24 +58,25 @@ function skillsHint(activeSkills = []) {
 }
 
 // ---------------------------------------------------------------- 写剧本
-const SCRIPT_SYSTEM = `你是短片/漫剧的编剧。根据用户给出的一句话梗概或素材，写一份可直接开拍的短剧本，并输出**严格 JSON**（不要 markdown 代码块、不要解释）。
+const SCRIPT_SYSTEM = `你是短剧/漫剧编剧（遵循短剧剧本规范）。根据用户给出的一句话梗概或素材，写一份可直接开拍的场次级剧本，并输出**严格 JSON**（不要 markdown 代码块、不要解释）。
 
 JSON 结构：
 {
   "title": "不超过 12 个字的片名",
   "logline": "一句话故事核心（30 字内）",
   "style": "整体影调与类型，如 冷蓝赛博/暖调日常/水墨国风",
-  "durationSec": 总时长（数字，秒，贴合用户要求）,
-  "characters": [{"name":"角色名（简短）","look":"外形与服装的一句话描述（可视觉化）","role":"主角/配角/反派"}],
-  "scenes": [{"name":"场景名（简短）","look":"场景的一句视觉描述（光线、时间、材质）"}],
-  "props": [{"name":"关键道具名","look":"道具的一句视觉描述"}],
-  "beats": [{"act":"分场标题","summary":"这一场发生什么（1~2 句，含人物动作与冲突）","dialogue":"该场关键台词，可为空字符串"}]
+  "durationSec": 总时长（数字，秒，按剧本实际体量估算）,
+  "characters": [{"name":"角色本名（简短）","look":"外形、年龄、发型、服装面料颜色、专属记忆点","role":"主角/配角/反派"}],
+  "scenes": [{"name":"场景名（简短）","look":"时间、光线、材质、陈设、时代特征"}],
+  "props": [{"name":"关键道具名","look":"材质、磨损、尺寸、归属与生命周期"}],
+  "beats": [{"act":"场次标题","summary":"这一场发生什么（1~2 句，含人物动作与冲突）","dialogue":"该场关键台词，逐字保留，按「角色：台词」每句一行；无台词留空"}]
 }
 
 要求：
-- characters 1~3 个，scenes 1~4 个，props 0~3 个；beats 3~8 场，按时间顺序推进，冲突逐场升级。
-- 所有 look 描述必须"可视化"（写清年龄、发型、服装材质、颜色、光线），这些会直接拿去生图，所以要具体。
-- 不要写镜头语言（景别/运镜），那是下一步分镜的事；这里只写故事与场面。
+- characters 1~3 个，scenes 1~4 个，props 0~3 个；beats 3~8 场，按时间顺序推进，冲突逐场升级，结尾必须留钩子/悬念。
+- 对白口语化、可演、每句 4~22 字；必须写说话人（角色：台词），无台词写「无」。
+- 所有 look 描述必须"可视化"（写清年龄、脸型、发型、服装材质与颜色、光线），会直接拿去生图。
+- 不要写镜头语言（景别/运镜），那是下一步分镜的事；只写故事、场面与台词。
 - 只输出 JSON。`;
 
 export async function writeScriptLlm({ idea = '', durationSec = 60, styleHint = '', llmConfig = null, activeSkills = [] }) {
@@ -126,9 +129,21 @@ export async function writeScriptLlm({ idea = '', durationSec = 60, styleHint = 
 
   const scriptText = [
     `《${clip(parsed.title, 20) || '未命名'}》`,
-    clip(parsed.logline, 60),
+    `类型：${clip(parsed.style, 40) || '剧情'}｜目标时长：约 ${num(parsed.durationSec, 15, 300, durationSec)} 秒`,
     '',
-    ...beats.map((b, i) => `${i + 1}. ${b.act}\n${b.summary}${b.dialogue ? `\n台词：${b.dialogue}` : ''}`),
+    `【故事梗概】${clip(parsed.logline, 80)}`,
+    '',
+    '【角色】',
+    ...characters.map((c) => `- ${c.name}（${c.role}）：${c.look}`),
+    '',
+    '【场景级剧本】',
+    ...beats.map((b, i) => {
+      const lines = [];
+      lines.push(`### 场景${i + 1}｜${b.act}`);
+      lines.push(b.summary);
+      if (b.dialogue) lines.push(b.dialogue);
+      return lines.join('\n');
+    }),
   ].join('\n');
 
   return {
@@ -146,45 +161,14 @@ export async function writeScriptLlm({ idea = '', durationSec = 60, styleHint = 
 }
 
 // ---------------------------------------------------------------- 分镜 + 资产
-const BOARD_SYSTEM = `你是分镜师 + 美术指导。把给定的剧本拆成可拍的分镜表，并抽出需要先做的**资产图**（角色定妆、场景、道具），输出**严格 JSON**。
-
-JSON 结构：
-{
-  "title": "片名（沿用剧本）",
-  "assets": {
-    "characters": [{"name":"角色名","prompt":"英文或中文的生图提示词：单人定妆照，正面/四分之三侧，中性背景，写清年龄发型服装材质颜色光线"}],
-    "scenes": [{"name":"场景名","prompt":"场景空镜的生图提示词：时间、光线、材质、氛围、镜头焦段"}],
-    "props": [{"name":"道具名","prompt":"道具特写的生图提示词：材质、磨损、光源"}]
-  },
-  "shots": [
-    {
-      "shotNumber": 1,
-      "arc": "本镜在全片中的作用（4~8 字，如 开场定调/人物登场/情绪对峙/高潮转折）",
-      "scale": "景别（大远景/远景/全景/中景/中近景/近景/特写/大特写 之一）",
-      "camera": "运镜（固定机位/缓慢推近/横移跟拍/手持跟随/升降/环绕/俯冲 等，可加一句运动描述）",
-      "duration": 5,
-      "characters": ["出现在本镜的角色名（必须来自 assets.characters）"],
-      "scene": "本镜场景名（必须来自 assets.scenes）",
-      "props": ["本镜出现的道具名（来自 assets.props，可空）"],
-      "visual": "这一镜的画面内容：谁、在哪、做什么、什么情绪（中文，1~2 句）",
-      "dialogueAudio": "本镜的声音设计：环境音、拟音、台词、配乐走向（中文一句）",
-      "h3Prompt": "可直接投喂视频模型的提示词（英文，不超过 110 词），三段式：[Shot 1] 景别+运镜+画面+光线+质感；[Shot 2] 明确切点时间戳+更近机位；overall_soundscape 与 non_diegetic_music 各一小句。有角色时写 Maintain the exact facial features, hairstyle, and wardrobe of <Picture 1>（角色名）"
-    }
-  ]
-}
-
-要求：
-- shots 数量 = 用户要求，duration 每镜 3~15 秒整数，合计接近目标时长。
-- 景别与运镜要**成对变化**：相邻两镜不要同景别同机位；首镜建立空间，末镜收束情绪。
-- 每镜只能引用 assets 里已列出的名字，不要新造。
-- 资产要覆盖全片出现的角色/场景/道具，不要遗漏主角或主场景。
-- 只输出 JSON。`;
+// 分镜提示词来自 dramaRules.buildBoardSystem（对齐 MiniMax Design drama-series：
+// 镜头组 ≤15s、逐字台词 + 语速账本、光影/音效/站位、资产锚点三视图模板）
 
 function normalizeAssets(parsed) {
   const pick = (arr, n) =>
     (Array.isArray(arr) ? arr : [])
       .slice(0, n)
-      .map((x) => ({ name: clip(x.name, 20), prompt: clip(x.prompt, 400) }))
+      .map((x) => ({ name: clip(x.name, 20), prompt: clip(x.prompt, 800) }))
       .filter((x) => x.name && x.prompt);
   return {
     characters: pick(parsed?.characters, 4),
@@ -193,26 +177,60 @@ function normalizeAssets(parsed) {
   };
 }
 
-function normalizeShots(parsed, { shotCount, durationSec }) {
+function normalizeShots(parsed, { shotCount, durationSec, plan = null }) {
   const rawShots = Array.isArray(parsed?.shots) ? parsed.shots : [];
   if (!rawShots.length) throw new Error('模型没有返回分镜');
   const perShot = Math.max(3, Math.min(15, Math.round(durationSec / Math.max(1, rawShots.length))));
-  return rawShots.slice(0, MAX_SHOTS).map((s, idx) => ({
-    id: `shot-${idx + 1}`,
-    shotNumber: idx + 1,
-    arc: clip(s.arc, 20) || `镜头 ${idx + 1}`,
-    scale: clip(s.scale, 12) || '中景',
-    camera: clip(s.camera, 60) || '固定机位',
-    duration: num(s.duration, 3, 15, perShot),
-    character: (Array.isArray(s.characters) ? s.characters : []).map((c) => clip(c, 20)).join(' / '),
-    characters: (Array.isArray(s.characters) ? s.characters : []).map((c) => clip(c, 20)).filter(Boolean),
-    scene: clip(s.scene, 20),
-    props: (Array.isArray(s.props) ? s.props : []).map((p) => clip(p, 20)).filter(Boolean),
-    recommendedMode: idx === 0 ? 'ref2va' : 'flf2v',
-    visual: clip(s.visual, 400),
-    dialogueAudio: clip(s.dialogueAudio, 300),
-    h3Prompt: clip(s.h3Prompt, 1600),
-  }));
+  const base = rawShots.slice(0, MAX_SHOTS).map((s, idx) => {
+    const chars = (Array.isArray(s.characters) ? s.characters : [])
+      .map((c) => clip(c, 20))
+      .filter(Boolean);
+    const dialogue = clip(s.dialogue ?? s.dialogueAudio, 400) || '无';
+    const sfx = clip(s.sfx, 120);
+    const lighting = clip(s.lighting, 120);
+    const visual = clip(s.visual, 400);
+    const duration = num(s.duration, 3, 15, perShot);
+    const shotDraft = {
+      id: `shot-${idx + 1}`,
+      shotNumber: idx + 1,
+      arc: clip(s.arc, 20) || `镜头 ${idx + 1}`,
+      scale: clip(s.scale, 12) || '中景',
+      camera: clip(s.camera, 60) || '固定机位',
+      duration,
+      groupTitleRaw: clip(s.groupTitle, 24),
+      character: chars.join(' / '),
+      characters: chars,
+      scene: clip(s.scene, 20),
+      props: (Array.isArray(s.props) ? s.props : []).map((p) => clip(p, 20)).filter(Boolean),
+      recommendedMode: idx === 0 ? 'ref2va' : 'flf2v',
+      visual,
+      dialogue,
+      lighting,
+      sfx,
+      space: clip(s.space, 120),
+      dialogueAudio: clip(s.dialogueAudio || [sfx, dialogue !== '无' ? dialogue : ''].filter(Boolean).join(' / '), 400),
+    };
+    // 视频提示词不再让模型写英文套话：优先用模型给的中文提示词，否则按结构化字段规则拼装
+    // （真正提交给视频模型的镜组提示词由前端 dramaCompiler 统一编译，保证风格锁/素材绑定一致）
+    return {
+      ...shotDraft,
+      h3Prompt: clip(s.h3Prompt, 1600) || composeShotPrompt(shotDraft, plan),
+    };
+  });
+  const { shots, groups } = applyShotGroups(base);
+  // 用大模型给的组名替换默认 arc 组名（每组取该组第一镜的 groupTitle）
+  const titleByGroup = new Map();
+  base.forEach((s) => {
+    if (s.groupTitleRaw && !titleByGroup.has(s.groupId)) titleByGroup.set(s.groupId, s.groupTitleRaw);
+  });
+  const finalGroups = groups.map((g) => ({ ...g, title: titleByGroup.get(g.id) || g.title }));
+  const gmap = new Map(finalGroups.map((g) => [g.id, g]));
+  const finalShots = shots.map((s) => {
+    const g = gmap.get(s.groupId);
+    const { groupTitleRaw, ...rest } = s;
+    return { ...rest, groupTitle: g?.title || s.groupTitle, groupDuration: g?.duration || s.duration };
+  });
+  return { shots: finalShots, groups: finalGroups };
 }
 
 export async function storyboardLlm({
@@ -221,18 +239,39 @@ export async function storyboardLlm({
   targetDurationSec = 60,
   llmConfig = null,
   activeSkills = [],
+  plan = null,
+  styleHint = '',
 }) {
-  const text = clip(story, 4000);
+  const text = clip(story, 5000);
   if (!text) throw new Error('请先写或粘贴剧本');
   const count = Math.max(3, Math.min(MAX_SHOTS, Number(shotCount) || 6));
+  const meta = plan?.meta || {};
+  const anchor = plan?.styleAnchor || {};
 
   const user = [
+    meta.mode || meta.era || anchor.mediumLock
+      ? `已锁定的制作计划：${JSON.stringify({
+          mode: meta.mode,
+          subStyle: meta.subStyle,
+          era: meta.era,
+          region: meta.region,
+          aspect: meta.aspect,
+          mediumLock: anchor.mediumLock,
+          styleBrief: anchor.styleBrief,
+          colorPalette: anchor.colorPalette,
+          lighting: anchor.lighting,
+        })}`
+      : '',
+    styleHint ? `风格倾向：${styleHint}` : '',
     `剧本：\n${text}`,
     '',
-    `请拆 ${count} 个镜头，总时长约 ${targetDurationSec} 秒，并抽出资产清单。只输出 JSON。`,
-  ].join('\n');
+    `目标镜头数约 ${count} 个（允许按台词实算微调，但必须完整覆盖每句台词）；目标成片约 ${targetDurationSec} 秒只作时长偏好参考，实际时长按台词字数 ÷ 语速 + 动作/换气预留实算，不得为凑秒数删改台词。`,
+    '请按分镜规范编译镜头组（≤15 秒/组）、逐字台词、光影、音效、站位，并抽出角色/场景/道具资产锚点。只输出 JSON。',
+  ]
+    .filter(Boolean)
+    .join('\n');
 
-  const baseSystem = BOARD_SYSTEM + skillsHint(activeSkills);
+  const baseSystem = buildBoardSystem({ styleHint, plan }) + skillsHint(activeSkills);
   const attempts = [
     { system: baseSystem, temperature: 0.5 },
     {
@@ -248,9 +287,11 @@ export async function storyboardLlm({
     const res = await chatComplete(llmConfig, {
       system: attempt.system,
       user,
-      maxTokens: 4000,
+      // 新增字段比旧分镜多（台词/光影/音效/站位/锚点提示词），思考型模型的 reasoning 也要占用同一预算，
+      // 按每镜 900 tokens 预留，避免 JSON 在结尾被截断（finish_reason=length）。
+      maxTokens: Math.min(18000, 3600 + count * 900),
       temperature: attempt.temperature,
-      timeoutMs: 150000,
+      timeoutMs: 300000,
     });
     provider = res?.provider || provider;
     const jsonText = extractJson(res?.text || '');
@@ -268,13 +309,26 @@ export async function storyboardLlm({
   if (!parsed) throw lastErr || new Error('分镜生成失败');
 
   const assets = normalizeAssets(parsed.assets);
-  const shots = normalizeShots(parsed, { shotCount: count, durationSec: targetDurationSec });
+  const { shots, groups } = normalizeShots(parsed, { shotCount: count, durationSec: targetDurationSec, plan });
+
+  const listed = new Set(assets.characters.map((c) => c.name));
+  for (const s of shots) {
+    for (const n of s.characters || []) {
+      if (!n || listed.has(n)) continue;
+      listed.add(n);
+      assets.characters.push({
+        name: n,
+        prompt: `16:9 角色设定图，${n}，左侧 50% 大正脸特写锁身份，右侧 50% 正面/侧面/背面三列全身；中性灰 #7c7c7c 背景，柔和棚拍光；写清年龄、发型、服装轮廓面料颜色与专属记忆点`,
+      });
+    }
+  }
 
   return {
     title: clip(parsed.title, 20) || '分镜表',
     totalDurationSec: shots.reduce((a, b) => a + b.duration, 0),
     shotCount: shots.length,
     shots,
+    clipGroups: groups,
     assets,
     provider,
     mode: 'llm',
@@ -282,8 +336,8 @@ export async function storyboardLlm({
 }
 
 /** 兜底：大模型不可用时走规则引擎，并从剧本里粗略抽角色名，保证流程不断 */
-export async function storyboardFallback({ story = '', shotCount = 6, targetDurationSec = 60, llmConfig = null, activeSkills = [] }) {
-  const base = await breakdownScript({ story, targetDurationSec, shotCount, llmConfig, activeSkills });
+export async function storyboardFallback({ story = '', shotCount = 6, targetDurationSec = 60, llmConfig = null, activeSkills = [], characters = [] }) {
+  const base = await breakdownScript({ story, targetDurationSec, shotCount, llmConfig, activeSkills, characters });
   const names = Array.from(
     new Set(
       base.shots
@@ -291,13 +345,16 @@ export async function storyboardFallback({ story = '', shotCount = 6, targetDura
         .filter(Boolean)
     )
   ).slice(0, 3);
+  const grouped = applyShotGroups(base.shots || []);
   return {
     ...base,
+    shots: grouped.shots,
+    clipGroups: grouped.groups,
     mode: 'rules',
     assets: {
       characters: names.map((n) => ({
         name: n.split(' · ')[0],
-        prompt: `电影定妆照，${n}，四分之三侧脸，中性灰背景，柔和轮廓光，35mm，清晰五官与服装材质`,
+        prompt: `16:9 角色设定图，${n}，左侧 50% 大正脸特写锁身份，右侧 50% 正面/侧面/背面三列全身；中性灰 #7c7c7c 背景，柔和棚拍光，写清年龄、发型、服装材质颜色`,
       })),
       scenes: [],
       props: [],
@@ -305,13 +362,47 @@ export async function storyboardFallback({ story = '', shotCount = 6, targetDura
   };
 }
 
-/** 统一入口：大模型优先，失败回落规则引擎（并透传失败原因，便于前端提示） */
-export async function buildStoryboard({ story, shotCount, targetDurationSec, llmConfig, activeSkills }) {
-  try {
-    const llm = await storyboardLlm({ story, shotCount, targetDurationSec, llmConfig, activeSkills });
-    return llm;
-  } catch (err) {
-    const fallback = await storyboardFallback({ story, shotCount, targetDurationSec, llmConfig, activeSkills });
-    return { ...fallback, warning: `大模型分镜失败，已用规则引擎兜底：${err.message}` };
+/** 统一入口：大模型优先；失败或镜头数超出单次精细分镜能力时，降级到「大模型紧凑分镜」链路；最后才用规则模板兜底 */
+export async function buildStoryboard({ story, shotCount, targetDurationSec, llmConfig, activeSkills, characters = [], plan = null, styleHint = '' }) {
+  const want = Math.max(3, Math.min(MAX_SHOTS, Number(shotCount) || 6));
+  let fineErr = null;
+
+  // 精细分镜（storyboardLlm）每镜要带 1600 字提示词，超过 12 镜时在本地 57tok/s 引擎上必然截断/超时，
+  // 直接走输出更紧凑的 breakdownScript（其内部同样优先调用大模型 planShotsWithLLM，且会抽角色/场景/道具资产）
+  if (want <= 12) {
+    try {
+      return await storyboardLlm({ story, shotCount: want, targetDurationSec, llmConfig, activeSkills, plan, styleHint });
+    } catch (err) {
+      fineErr = err;
+    }
   }
+
+  const plan2 = await breakdownScript({ story, targetDurationSec, shotCount: want, llmConfig, activeSkills, characters });
+  if (plan2.mode === 'llm') {
+    const grouped = applyShotGroups(plan2.shots || []);
+    // 紧凑链路成功：镜头/角色/场景/道具都来自剧本本身（只是英文提示词为模板拼装）
+    return {
+      title: plan2.title,
+      totalDurationSec: plan2.totalDurationSec,
+      shotCount: plan2.shotCount,
+      shots: grouped.shots,
+      clipGroups: grouped.groups,
+      assets: plan2.assets || { characters: [], scenes: [], props: [] },
+      provider: plan2.provider || '大模型拆解',
+      mode: 'llm',
+      ...(fineErr
+        ? { warning: `精细分镜未完成（${fineErr.message}），已改用大模型紧凑分镜生成 ${plan2.shotCount} 镜` }
+        : { warning: `已用大模型紧凑分镜生成 ${plan2.shotCount} 镜（画面/声音由大模型按剧本拆解，英文提示词为模板拼装）` }),
+    };
+  }
+  const grouped2 = applyShotGroups(plan2.shots || []);
+
+  // 大模型完全不可用：规则模板兜底（角色只取角色库，库空显示「主角」，不再硬编码演示角色）
+  return {
+    ...plan2,
+    shots: grouped2.shots,
+    clipGroups: grouped2.groups,
+    mode: 'rules',
+    warning: `大模型分镜失败，已用规则模板兜底（角色取自角色库，库空则显示「主角」）：${(fineErr || new Error(plan2.warning || '未知错误')).message}`,
+  };
 }

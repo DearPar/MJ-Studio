@@ -11,7 +11,7 @@ import multer from 'multer';
 import { WebSocketServer } from 'ws';
 import { v4 as uuidv4 } from 'uuid';
 
-import { STUDIO_CONFIG, PROJECT_ROOT } from './config.js';
+import { STUDIO_CONFIG, PROJECT_ROOT, USER_ENV_PATH, writeUserEnvValue } from './config.js';
 import { getHardwareTelemetry, scanDuplicateModels, removeVerifiedDuplicates } from './hardware.js';
 import { ComfyBridge } from './comfyBridge.js';
 import { AssetStore } from './assetStore.js';
@@ -48,7 +48,18 @@ import { listGenModels, downloadGenModel } from './genModelHub.js';
 import { detectAll, startInstall, getJob as getDepJob } from './depInstaller.js';
 import { writeScriptLlm, buildStoryboard } from './storyboardEngine.js';
 import { listAgentRoles } from './agents.js';
-import { synthesizeVoiceover, synthesizeBatchVoiceover, TTS_VOICES } from './ttsService.js';
+import { synthesizeVoiceover, synthesizeBatchVoiceover, synthesizeTimedVoiceover, TTS_VOICES, detectTtsEngine } from './ttsService.js';
+import { chatComplete } from './llmClient.js';
+import {
+  buildProductionPlanMessages,
+  normalizeProductionPlan,
+  fallbackProductionPlan,
+  buildAssetAnchorMessages,
+  normalizeAnchors,
+  composeAnchorPrompt,
+  extractJsonObject,
+} from './dramaRules.js';
+import { synthesizeBgm } from './musicSynth.js';
 
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -69,11 +80,31 @@ process.on('uncaughtException', (err) => {
 });
 
 const app = express();
-app.use(cors());
+// Only the local Studio UI may access the loopback API from a browser.
+const allowedOrigins = new Set([
+  ...[PORT, 5173, 4173].flatMap((port) => [
+    `http://127.0.0.1:${port}`, `http://localhost:${port}`,
+  ]),
+]);
+function isAllowedOrigin(origin) {
+  return !origin || allowedOrigins.has(origin);
+}
+app.use((req, res, next) => {
+  const host = String(req.headers.host || '').toLowerCase();
+  if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host) || !isAllowedOrigin(req.headers.origin) || req.headers['sec-fetch-site'] === 'cross-site') {
+    return res.status(403).json({ error: '禁止跨站访问' });
+  }
+  next();
+});
+app.use(cors({ origin: (origin, callback) => callback(null, isAllowedOrigin(origin)) }));
 app.use(express.json({ limit: '50mb' }));
 
 const server = http.createServer(app);
-const wss = new WebSocketServer({ server, path: '/ws' });
+const wss = new WebSocketServer({
+  server, path: '/ws',
+  verifyClient: ({ req }) => /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(String(req.headers.host || '').toLowerCase())
+    && isAllowedOrigin(req.headers.origin),
+});
 
 function broadcast(payload) {
   const msg = JSON.stringify(payload);
@@ -261,22 +292,22 @@ app.get('/api/recommend', async (_req, res) => {
 
     // MiniMax H3：fp8 主模型约 19.5GB，文本编码器 14.6GB
     if (vramGB >= 16) {
-      models.push({ family: 'MiniMax H3', variant: 'fl2va_pruned_int8', sizeGB: 19.53, for: '文生视频 / 图生视频 / 首尾帧', fit: vramGB >= 32 ? '全程常驻' : '需分层加载' });
-      models.push({ family: 'MiniMax H3', variant: 'ref2va_pruned_int8', sizeGB: 19.53, for: '多图角色参考', fit: vramGB >= 32 ? '常驻' : '与主模型互斥' });
-      models.push({ family: 'MiniMax H3', variant: 'qwen3vl_32b 文本编码器', sizeGB: 14.61, for: '提示词编码', fit: '通用' });
-      workflows.push({ id: '01', name: 'T2V 文生视频', need: 'fl2va', level: vramGB >= 16 ? 'ok' : 'slow' });
-      workflows.push({ id: '02', name: 'I2V 图生视频', need: 'fl2va', level: 'ok' });
-      workflows.push({ id: '04', name: 'Ref2VA 多图参考', need: 'ref2va', level: vramGB >= 32 ? 'ok' : 'slow' });
+      models.push({ family: 'MiniMax H3', variant: 'fl2va_pruned_int8', sizeGB: 19.53, for: '文生视频 / 图生视频 / 首尾帧', fit: vramGB >= 32 ? '全程常驻' : '需分层加载', genIds: ['minimax-h3-core'] });
+      models.push({ family: 'MiniMax H3', variant: 'ref2va_pruned_int8', sizeGB: 19.53, for: '多图角色参考', fit: vramGB >= 32 ? '常驻' : '与主模型互斥', genIds: ['minimax-h3-ref2va'] });
+      models.push({ family: 'MiniMax H3', variant: 'qwen3vl_32b 文本编码器', sizeGB: 14.61, for: '提示词编码', fit: '通用', genIds: ['minimax-h3-core'] });
+      workflows.push({ id: '01', name: 'T2V 文生视频', need: 'fl2va', level: vramGB >= 16 ? 'ok' : 'slow', genIds: ['minimax-h3-core'] });
+      workflows.push({ id: '02', name: 'I2V 图生视频', need: 'fl2va', level: 'ok', genIds: ['minimax-h3-core'] });
+      workflows.push({ id: '04', name: 'Ref2VA 多图参考', need: 'ref2va', level: vramGB >= 32 ? 'ok' : 'slow', genIds: ['minimax-h3-ref2va'] });
     } else {
       notes.push('显存低于 16GB：建议接云端 ComfyUI（左侧「云端算力」），本地仅跑画布。');
     }
 
     // 万相 Wan2.2：5B 约 9.3GB，14B fp8 双模型各约 14GB
     if (vramGB >= 24) {
-      models.push({ family: 'Wan2.2', variant: 'ti2v_5B_fp16', sizeGB: 9.32, for: '文生/图生视频 一体', fit: '常驻 · 画布已内置' });
-      workflows.push({ id: 'W1', name: '万相 5B 文生/图生', need: 'wan2.2_ti2v_5B', level: 'ok' });
+      models.push({ family: 'Wan2.2', variant: 'ti2v_5B_fp16', sizeGB: 9.32, for: '文生/图生视频 一体', fit: '常驻 · 画布已内置', genIds: ['wan22-5b'] });
+      workflows.push({ id: 'W1', name: '万相 5B 文生/图生', need: 'wan2.2_ti2v_5B', level: 'ok', genIds: ['wan22-5b'] });
     } else if (vramGB >= 12) {
-      models.push({ family: 'Wan2.2', variant: 'ti2v_5B_fp16', sizeGB: 9.32, for: '文生/图生视频 一体', fit: '需 offload · 画布已内置' });
+      models.push({ family: 'Wan2.2', variant: 'ti2v_5B_fp16', sizeGB: 9.32, for: '文生/图生视频 一体', fit: '需 offload · 画布已内置', genIds: ['wan22-5b'] });
     }
     // 万相 14B：high+low 双 fp8 模型（约 28.5GB）+ 2×lightx2v LoRA，显存门槛 40G+
     // 已内置画布：wan22-14b-fast（4步）/ wan22-14b-quality（20步），支持文生 / 图生 / 首尾帧
@@ -290,12 +321,14 @@ app.get('/api/recommend', async (_req, res) => {
         ? '显存充足 · 画布已内置（4步快速 / 20步原版）'
         : `显存不足，不推荐（需 40G+，当前 ${Math.round(vramGB)}G）`,
       notRecommended: !wan14CanRun,
+      genIds: ['wan22-14b'],
     });
     workflows.push({
       id: 'W2',
       name: '万相 14B 文生/图生/首尾帧',
       need: 'wan2.2_{t2v,i2v}_{high,low}_noise_14B + lightx2v LoRA ×2',
       level: wan14CanRun ? 'ok' : 'skip',
+      genIds: ['wan22-14b'],
     });
     notes.push(
       wan14CanRun
@@ -312,7 +345,7 @@ app.get('/api/recommend', async (_req, res) => {
     try {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 4000);
-      const comfyBase = (process.env.COMFYUI_URL || 'http://127.0.0.1:8188').replace(/\/+$/, '');
+      const comfyBase = (comfyBridge.baseUrl || process.env.COMFYUI_URL || 'http://127.0.0.1:8188').replace(/\/+$/, '');
       const r = await fetch(`${comfyBase}/object_info`, { signal: ctrl.signal });
       clearTimeout(timer);
       if (r.ok) {
@@ -334,11 +367,23 @@ app.get('/api/recommend', async (_req, res) => {
     } catch { }
 
     const markInstalled = (v) => installed.some((f) => String(f).toLowerCase().includes(String(v).toLowerCase()));
+    // 以生成模型中心（文件系统实检）为主：ComfyUI 未启动时也能正确显示「已装」并支持一键下载
+    let genItems = [];
+    try {
+      genItems = listGenModels().items || [];
+    } catch {
+      genItems = [];
+    }
+    const genInstalled = (genIds) => {
+      if (!Array.isArray(genIds) || genIds.length === 0) return false;
+      return genIds.every((id) => !!genItems.find((g) => g.id === id)?.installed);
+    };
     for (const m of models) {
-      m.installed = markInstalled(m.variant.split(' ')[0]);
+      m.installed = genInstalled(m.genIds) || markInstalled(m.variant.split(' ')[0]);
     }
     for (const w of workflows) {
-      w.ready = w.level === 'ok' && (comfyOnline ? installed.length > 0 : false);
+      const depsReady = Array.isArray(w.genIds) && w.genIds.length > 0 ? genInstalled(w.genIds) : comfyOnline && installed.length > 0;
+      w.ready = w.level === 'ok' && depsReady;
     }
 
     if (!comfyOnline) notes.push('ComfyUI 当前未连接，实际可用性以连接后为准。');
@@ -519,21 +564,26 @@ app.get('/api/system/logs', (_req, res) => {
 const ENV_PATH = path.join(PROJECT_ROOT, '.env');
 
 function readEnvValue(key) {
-  try {
-    const raw = fs.readFileSync(ENV_PATH, 'utf8').replace(/^\uFEFF/, '');
-    for (const line of raw.split(/\r?\n/)) {
-      const t = line.trim();
-      if (!t || t.startsWith('#')) continue;
-      const eq = t.indexOf('=');
-      if (eq <= 0) continue;
-      if (t.slice(0, eq).trim() === key) {
-        return t.slice(eq + 1).trim().replace(/^["']|["']$/g, '');
+  // 包内 .env 先读、用户级 studio.env 后读（后者优先，覆盖 Program Files 下无法写入的情况）
+  let found = '';
+  for (const file of [ENV_PATH, USER_ENV_PATH]) {
+    try {
+      const raw = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
+      for (const line of raw.split(/\r?\n/)) {
+        const t = line.trim();
+        if (!t || t.startsWith('#')) continue;
+        const eq = t.indexOf('=');
+        if (eq <= 0) continue;
+        if (t.slice(0, eq).trim() === key) {
+          found = t.slice(eq + 1).trim().replace(/^["']|["']$/g, '');
+          break;
+        }
       }
+    } catch {
+      /* 无 .env 属正常 */
     }
-  } catch {
-    /* 无 .env 属正常 */
   }
-  return '';
+  return found;
 }
 
 function writeEnvValue(key, value) {
@@ -562,9 +612,10 @@ function writeEnvValue(key, value) {
   try {
     fs.writeFileSync(ENV_PATH, out.join('\n').replace(/\n{3,}/g, '\n\n'), 'utf8');
   } catch (err) {
-    // 装到 Program Files 时安装目录只读：不中断，提示用户在数据目录的 .env 里手工补一行
-    console.warn(`[Studio] 无法写入 ${ENV_PATH}（${err.code || err.message}）；请手工设置 ${key}=${value}`);
+    // 装到 Program Files 时安装目录只读：改由用户级 studio.env 持久化（重启后由 config.js 加载）
+    console.warn(`[Studio] 无法写入 ${ENV_PATH}（${err.code || err.message}），已改存用户级 ${USER_ENV_PATH}`);
   }
+  writeUserEnvValue(key, value);
 }
 
 app.get('/api/system/paths', (_req, res) => {
@@ -946,6 +997,15 @@ app.post('/api/generate/preview-graph', async (req, res) => {
         compiledPrompt: compiledSkills.prompt,
       };
     }
+    // Preview uses placeholder filenames; rendering uploads real files to ComfyUI.
+    const previewName = (url) => typeof url === 'string' && url ? path.basename(url) : null;
+    effectiveSpec = {
+      ...effectiveSpec,
+      firstFrameComfyName: effectiveSpec.firstFrameComfyName || previewName(effectiveSpec.firstFrameUrl),
+      lastFrameComfyName: effectiveSpec.lastFrameComfyName || previewName(effectiveSpec.lastFrameUrl),
+      refImageComfyNames: effectiveSpec.refImageComfyNames || (effectiveSpec.refImageUrls || []).map(previewName).filter(Boolean),
+      refAudioComfyName: effectiveSpec.refAudioComfyName || previewName(effectiveSpec.refAudioUrl),
+    };
     const isCustomPreset = typeof effectiveSpec.modelPreset === 'string' && effectiveSpec.modelPreset.startsWith('custom:');
     const compiled = isCustomPreset
       ? customWorkflowStore.buildPrompt(effectiveSpec.modelPreset, effectiveSpec)
@@ -1180,8 +1240,19 @@ app.post('/api/video/keyframes', async (req, res) => {
   }
 });
 
-app.get('/api/audio/tts/voices', (_req, res) => {
-  res.json({ voices: TTS_VOICES });
+app.get('/api/audio/tts/voices', async (_req, res) => {
+  try {
+    const engine = await detectTtsEngine();
+    res.json({
+      voices: TTS_VOICES,
+      engine: engine.ok ? 'edge-tts' : 'sapi',
+      engineWarning: engine.ok
+        ? null
+        : '神经配音引擎 edge-tts 不可用（未安装或断网），当前会降级为 Windows 离线语音，清晰度差。请在设置→运行依赖里修复或联网后重试。',
+    });
+  } catch {
+    res.json({ voices: TTS_VOICES });
+  }
 });
 
 app.post('/api/audio/tts', async (req, res) => {
@@ -1221,6 +1292,148 @@ app.post('/api/audio/tts/batch', async (req, res) => {
       peaks: out.peaks,
     });
     res.json({ asset, peaks: out.peaks, meta: out.meta, subtitles: out.subtitles, provider: out.provider });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ---- 短剧流水线：制作计划 / 资产锚点（规则来自 MiniMax Design drama-series） ----
+app.post('/api/pipeline/plan', async (req, res) => {
+  const { story = '', styleHint = '', answers = {}, assets = {} } = req.body || {};
+  try {
+    const cfg = assetStore.getLlmConfig();
+    if (!cfg || !cfg.enabled || !cfg.model) throw new Error('尚未启用大模型');
+    const { system, user } = buildProductionPlanMessages({ story, styleHint, answers, assets });
+    const r = await chatComplete(cfg, { system, user, maxTokens: 2400, temperature: 0.35, timeoutMs: 150000 });
+    const jsonText = extractJsonObject(r?.text || '');
+    if (!jsonText) throw new Error('模型没有返回 JSON 制作计划');
+    const parsed = JSON.parse(jsonText);
+    const plan = normalizeProductionPlan(parsed, { story, styleHint, answers });
+    res.json({ ...plan, provider: r?.provider || 'llm', modeUsed: 'llm' });
+  } catch (err) {
+    const plan = fallbackProductionPlan({ story, styleHint, assets });
+    res.json({ ...plan, modeUsed: 'rules', warning: `大模型制作计划不可用，已按规则推导：${err.message}` });
+  }
+});
+
+app.post('/api/pipeline/assets', async (req, res) => {
+  const { story = '', shots = [], plan = null, assets = {} } = req.body || {};
+  const fbList = (key) =>
+    (assets?.[key] || []).map((a) => ({
+      name: a.name,
+      prompt: a.prompt || composeAnchorPrompt(key, a, plan),
+    }));
+  const fb = {
+    plan,
+    assets: {
+      characters: fbList('characters'),
+      scenes: fbList('scenes'),
+      props: fbList('props'),
+    },
+  };
+  try {
+    const cfg = assetStore.getLlmConfig();
+    if (!cfg || !cfg.enabled || !cfg.model) throw new Error('尚未启用大模型');
+    const { system, user } = buildAssetAnchorMessages({ story, shots, plan });
+    // 资产锚点输出较长（角色/场景/道具各含完整生图提示词），思考型模型还要占用 reasoning 预算，
+    // 3200 tokens 实测会在 JSON 结尾前被截断（finish_reason=length），因此给到 5600。
+    const r = await chatComplete(cfg, { system, user, maxTokens: 5600, temperature: 0.35, timeoutMs: 240000 });
+    const jsonText = extractJsonObject(r?.text || '');
+    if (!jsonText) {
+      const tail = String(r?.text || '').slice(-120);
+      throw new Error(`模型没有返回完整 JSON 资产锚点（输出末尾：${tail || '空'}）`);
+    }
+    const out = normalizeAnchors(JSON.parse(jsonText), fb);
+    res.json({ ...out, provider: r?.provider || 'llm', modeUsed: 'llm' });
+  } catch (err) {
+    const out = normalizeAnchors({}, fb);
+    res.json({ ...out, modeUsed: 'rules', warning: `大模型资产锚点不可用，已按规则模板生成：${err.message}` });
+  }
+});
+
+// ---- 本地程序化配乐（一条完整 BGM，intro → build-up → climax → outro） ----
+app.post('/api/audio/music', async (req, res) => {
+  try {
+    const { durationSec = 60, mood = '', prompt = '', title = '配乐', seed } = req.body || {};
+    const out = await synthesizeBgm({
+      durationSec,
+      mood,
+      prompt,
+      title,
+      outDir: assetStore.mediaDir,
+      seed: seed ? Number(seed) : 0,
+    });
+    const url = `/media/${out.filename}`;
+    const asset = assetStore.addAsset({
+      name: `配乐 · ${title} (${out.moodLabel} · ${Math.round(out.durationSec)}s)`,
+      type: 'audio',
+      url,
+      source: 'bgm-synth',
+      duration: out.meta.duration,
+      sampleRate: 32000,
+      channels: 2,
+      peaks: out.peaks,
+    });
+    res.json({
+      asset,
+      url,
+      peaks: out.peaks,
+      meta: out.meta,
+      mood: out.mood,
+      moodLabel: out.moodLabel,
+      bpm: out.bpm,
+      sections: out.sections,
+      durationSec: out.durationSec,
+      provider: out.provider,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ---- 按镜头时间轴对齐的配音轨（一句台词对齐所在镜头起点） ----
+app.post('/api/audio/voice-track', async (req, res) => {
+  try {
+    const {
+      lines = [],
+      totalDurationSec = 0,
+      voice = 'zh-CN-YunxiNeural',
+      voicesByCharacter = {},
+      rate = '+0%',
+      pitch = '+0Hz',
+      fx = 'cinema_warm',
+      name,
+    } = req.body || {};
+    const out = await synthesizeTimedVoiceover({
+      lines,
+      totalDurationSec,
+      voice,
+      voicesByCharacter,
+      rate,
+      pitch,
+      fx,
+      outDir: assetStore.mediaDir,
+    });
+    const url = `/media/${out.filename}`;
+    const asset = assetStore.addAsset({
+      name: name || `配音 · 按镜头对齐 (${out.subtitles.length}句 · ${out.meta.duration.toFixed(1)}s)`,
+      type: 'audio',
+      url,
+      source: 'tts-timed',
+      duration: out.meta.duration,
+      sampleRate: 32000,
+      channels: 2,
+      peaks: out.peaks,
+    });
+    res.json({
+      asset,
+      url,
+      peaks: out.peaks,
+      meta: out.meta,
+      subtitles: out.subtitles,
+      totalDurationSec: out.totalDurationSec,
+      provider: out.provider,
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -1295,6 +1508,9 @@ app.post('/api/script/storyboard', async (req, res) => {
       targetDurationSec: Number(req.body && req.body.targetDurationSec) || 60,
       llmConfig: cfg && cfg.enabled ? cfg : null,
       activeSkills: getActiveAgentSkills(),
+      characters: assetStore.listCharacters(),
+      plan: req.body && req.body.plan ? req.body.plan : null,
+      styleHint: req.body && req.body.styleHint ? String(req.body.styleHint) : '',
     });
     res.json(result);
   } catch (err) {
@@ -1485,7 +1701,7 @@ app.get('/api/backup/export-zip', async (_req, res) => {
     };
     scanObj(project);
     scanObj(bundle.characters);
-    assets.slice(0, 80).forEach((a) => {
+    assets.forEach((a) => {
       if (a.url) urls.add(a.url);
       if (a.lastFrameUrl) urls.add(a.lastFrameUrl);
     });
@@ -1580,7 +1796,10 @@ print(json.dumps({'restoredMedia': restored_media, 'backup': backup_data}, ensur
     if (Array.isArray(bundle.assets)) {
       const existingUrls = new Set(assetStore.listAssets('all').map((a) => a.url));
       for (const a of bundle.assets) {
-        if (a.url && !existingUrls.has(a.url)) assetStore.addAsset(a);
+        if (a.url && !existingUrls.has(a.url)) {
+          assetStore.addAsset(a);
+          existingUrls.add(a.url);
+        }
       }
     }
     res.json({ ok: true, restoredMedia: parsed.restoredMedia || 0, project: assetStore.getProject() });
@@ -1764,12 +1983,12 @@ app.get('/api/local-engine/status', async (_req, res) => {
 
 app.post('/api/local-engine/start', async (req, res) => {
   const result = await startEngine(req.body || {});
-  res.json({ ...result, status: getLocalEngineStatus() });
+  res.json({ ...result, status: await getLocalEngineStatus() });
 });
 
-app.post('/api/local-engine/stop', (_req, res) => {
+app.post('/api/local-engine/stop', async (_req, res) => {
   stopEngine();
-  res.json({ ok: true, status: getLocalEngineStatus() });
+  res.json({ ok: true, status: await getLocalEngineStatus() });
 });
 
 // ---- 模型中心：国内镜像直下 + 多模型切换 ----
@@ -1965,14 +2184,24 @@ server.listen(PORT, '127.0.0.1', async () => {
   console.log(`[ComfyUI Bridge] ${status.connected ? `Connected to ${status.baseUrl}` : `Idle (will connect when ComfyUI starts on 8189/8190/8188)`}`);
 
   // 内置引擎自启（可用 STUDIO_LLM_AUTOSTART=0 关闭）
+  // 注意 getLocalEngineStatus 是 async：此前没 await 直接取 .engineInstalled 永远是 undefined，
+  // 导致每次启动工作台后本地大模型都没被拉起，一键成片第 1 步只能退化到规则引擎。
   if (process.env.STUDIO_LLM_AUTOSTART !== '0') {
-    const st = getLocalEngineStatus();
-    if (st.engineInstalled && st.modelPresent) {
-      console.log('[Local Engine] 自动启动内置推理引擎…');
-      startEngine().then((r) => {
-        console.log(r.ok ? `[Local Engine] 就绪 ${r.baseUrl} (${r.model})` : `[Local Engine] 启动失败：${r.error}`);
+    getLocalEngineStatus()
+      .then((st) => {
+        if (st.running) {
+          console.log(`[Local Engine] 已在运行 ${st.baseUrl} (${st.model})`);
+          return null;
+        }
+        if (!st.engineInstalled || !st.modelPresent) return null;
+        console.log('[Local Engine] 自动启动内置推理引擎…');
+        return startEngine().then((r) => {
+          console.log(r.ok ? `[Local Engine] 就绪 ${r.baseUrl} (${r.model})` : `[Local Engine] 启动失败：${r.error}`);
+        });
+      })
+      .catch((err) => {
+        console.warn(`[Local Engine] 自动启动检查失败：${err?.message || err}`);
       });
-    }
   }
 });
 

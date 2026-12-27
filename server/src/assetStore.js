@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID as uuidv4 } from 'node:crypto';
 
 export class AssetStore {
   constructor(dataDir) {
@@ -28,26 +28,9 @@ export class AssetStore {
     }
     return {
       assets: [],
-      characters: [
-        {
-          id: 'char-lin',
-          name: '林夏 · 赛博信使',
-          tag: '主角',
-          description: '24岁女性，黑色短发配银灰挑染，身穿防雨机能风衣与青色发光立领，神情冷静锐利',
-          prompt: 'Young East Asian female cyberpunk courier, short black hair with subtle silver streak, dark waterproof tactical trench coat with glowing cyan collar trim, sharp calm eyes, 35mm cinematic portrait',
-          imageUrl: '',
-          voiceHint: '冷静清晰的女中音，语速沉稳',
-        },
-        {
-          id: 'char-chen',
-          name: '陈默 · 档案修复师',
-          tag: '配角',
-          description: '35岁男性，微卷深棕发，金属半框眼镜，磨损深蓝工装夹克，手持胶片投影盒',
-          prompt: '35-year-old East Asian male archivist, wavy dark hair, thin titanium half-rim glasses, weathered navy utility jacket, holding vintage film canister, warm tungsten rim light',
-          imageUrl: '',
-          voiceHint: '低沉温和的男声，略带沙哑',
-        },
-      ],
+      // 默认不内置演示角色（旧版会预置「林夏 · 赛博信使 / 陈默 · 档案修复师」，
+      // 导致所有新剧本的分镜都被自动绑到这两个角色）。角色库由用户按项目自行添加。
+      characters: [],
       project: null,
     };
   }
@@ -95,26 +78,32 @@ export class AssetStore {
   }
 
   resolveMediaPath(urlOrPath) {
-    if (!urlOrPath) return null;
-    if (fs.existsSync(urlOrPath)) return urlOrPath;
-    if (urlOrPath.startsWith('/media/')) {
-      return path.join(this.mediaDir, path.basename(urlOrPath));
+    if (typeof urlOrPath !== 'string') return null;
+    const match = /^\/(media|exports)\/([^/\\]+)$/.exec(urlOrPath);
+    if (!match || match[2] === '.' || match[2] === '..' || match[2].includes('\0')) return null;
+    const root = match[1] === 'media' ? this.mediaDir : this.exportsDir;
+    const candidate = path.join(root, match[2]);
+    // Reject symlinks that resolve outside the managed directory.
+    try {
+      const realRoot = fs.realpathSync(root);
+      const realFile = fs.realpathSync(candidate);
+      const relative = path.relative(realRoot, realFile);
+      if (!relative || relative.startsWith('..' + path.sep) || relative === '..' || path.isAbsolute(relative)) return null;
+      if (!fs.statSync(realFile).isFile()) return null;
+      return candidate;
+    } catch {
+      return null;
     }
-    if (urlOrPath.startsWith('/exports/')) {
-      return path.join(this.exportsDir, path.basename(urlOrPath));
-    }
-    return null;
   }
 
   addAsset(asset) {
     const entry = {
       id: asset.id || `asset-${uuidv4().slice(0, 8)}`,
       createdAt: new Date().toISOString(),
-      projectName: asset.projectName || this.db.project?.name || '未命名项目',
+      projectName: asset.projectName || this.db.project?.projectName || '未命名项目',
       ...asset,
     };
     this.db.assets.unshift(entry);
-    if (this.db.assets.length > 200) this.db.assets = this.db.assets.slice(0, 200);
     this.save();
     return entry;
   }

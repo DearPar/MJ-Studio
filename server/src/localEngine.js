@@ -3,6 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { isWritableDir } from './config.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '../..');
@@ -61,7 +62,10 @@ function pickModel() {
     const f = findModelFile(d);
     if (f) return { dir: d, file: f };
   }
-  return { dir: process.env.STUDIO_MODEL_DIR || path.join(ROOT, 'models', 'qwen4'), file: DEFAULT_MODEL_FILE };
+  // 全新机器还没有模型：不能回退到安装目录（Program Files 只读，模型中心下载会 EPERM），
+  // 选第一个可写的候选目录并自动创建（Windows 下即 ~/qiyu/models/qwen4）
+  const writable = modelCandidates().find(isWritableDir);
+  return { dir: writable || process.env.STUDIO_MODEL_DIR || path.join(ROOT, 'models', 'qwen4'), file: DEFAULT_MODEL_FILE };
 }
 
 const ENGINE_DIR = pickEngineDir();
@@ -194,6 +198,7 @@ export async function startEngine(opts = {}) {
     lastError = `引擎未安装：找不到 ${SERVER_EXE}`;
     return { ok: false, error: lastError };
   }
+  const modelFile = opts.modelFile ? path.basename(String(opts.modelFile)) : activeModelFile;
   if (!modelExists(modelFile)) {
     lastError = `模型未就绪：找不到 ${modelPath(modelFile)}`;
     return { ok: false, error: lastError };
@@ -202,7 +207,6 @@ export async function startEngine(opts = {}) {
   starting = true;
   lastError = '';
 
-  const modelFile = opts.modelFile ? path.basename(String(opts.modelFile)) : activeModelFile;
   if (modelFile !== activeModelFile && modelExists(modelFile)) activeModelFile = modelFile;
 
   const ctx = Number(opts.contextSize || process.env.STUDIO_LLM_CTX || 65536);

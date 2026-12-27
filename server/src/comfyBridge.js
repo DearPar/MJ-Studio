@@ -3,7 +3,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import WebSocket from 'ws';
 import { v4 as uuidv4 } from 'uuid';
-import { STUDIO_CONFIG } from './config.js';
+import { STUDIO_CONFIG, resolveExtraModelPathsFile } from './config.js';
 
 const CANDIDATE_URLS = [
   STUDIO_CONFIG.comfyUrl,
@@ -824,13 +824,15 @@ export class ComfyBridge {
     }
     const chosen = { dir: comfyDir, py: pyExe };
 
-    const extraPathsCfg = path.join(this.projectRoot, 'config', 'extra_model_paths.yaml');
-    const outDir = path.join(this.projectRoot, 'data', 'comfy_output');
-    const inDir = path.join(this.projectRoot, 'data', 'comfy_input');
-    const logDir = path.join(this.projectRoot, 'data', 'logs');
-    fs.mkdirSync(outDir, { recursive: true });
-    fs.mkdirSync(inDir, { recursive: true });
-    fs.mkdirSync(logDir, { recursive: true });
+    const extraPathsCfg = resolveExtraModelPathsFile();
+    // 输出/输入/临时/用户/日志全部落到可写数据目录（默认 <用户数据>/AIStudio/data 或 STUDIO_DATA_DIR），
+    // 不往安装目录里写：应用装在 Program Files 等只读位置时，普通权限启动也会报 EPERM。
+    const outDir = path.join(this.dataDir, 'comfy_output');
+    const inDir = path.join(this.dataDir, 'comfy_input');
+    const tempDir = path.join(this.dataDir, 'comfy_temp');
+    const userDir = path.join(this.dataDir, 'comfy_user');
+    const logDir = path.join(this.dataDir, 'logs');
+    for (const dir of [outDir, inDir, tempDir, userDir, logDir]) fs.mkdirSync(dir, { recursive: true });
 
     const args = [
       '-s',
@@ -844,6 +846,8 @@ export class ComfyBridge {
       '--preview-method', 'none',
       '--output-directory', outDir,
       '--input-directory', inDir,
+      '--temp-directory', tempDir,
+      '--user-directory', userDir,
     ];
     if (fs.existsSync(extraPathsCfg)) {
       args.push('--extra-model-paths-config', extraPathsCfg);
@@ -867,6 +871,23 @@ export class ComfyBridge {
 
     for (let i = 0; i < 45; i++) {
       await new Promise((r) => setTimeout(r, 1000));
+      // 进程若已退出（缺 torch / 缺依赖等），立即报错并带上日志尾部，而不是静默等满 45 秒
+      if (this.activeChild && this.activeChild.exitCode !== null) {
+        const code = this.activeChild.exitCode;
+        this.activeChild = null;
+        let tail = '';
+        try {
+          tail = fs
+            .readFileSync(path.join(logDir, 'comfyui_err.log'), 'utf8')
+            .trim()
+            .split(/\r?\n/)
+            .slice(-4)
+            .join(' | ');
+        } catch {}
+        throw new Error(
+          `ComfyUI 启动后立即退出（退出码 ${code}）：${tail || '无错误日志'}。请到「设置 → 运行依赖」重装 ComfyUI 依赖`
+        );
+      }
       const check = await this.probe('http://127.0.0.1:8189');
       if (check.connected) {
         return { started: true, alreadyRunning: false, baseUrl: this.baseUrl, comfyDir: chosen.dir };

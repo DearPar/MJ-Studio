@@ -14,13 +14,14 @@ import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { PROJECT_ROOT, STUDIO_CONFIG } from './config.js';
+import { PROJECT_ROOT, STUDIO_CONFIG, resolveDepsDir, resolveExtraModelPathsFile, writeUserEnvValue } from './config.js';
 
 const execFileAsync = promisify(execFile);
 const IS_WIN = process.platform === 'win32';
 const ARCH = process.arch; // x64 | arm64
 
-export const DEPS_DIR = process.env.STUDIO_DEPS_DIR?.trim() || path.join(PROJECT_ROOT, 'deps');
+// 包内 deps 可写就用包内；安装到 Program Files（只读）时自动落到用户目录，避免下载/解压被 EPERM 拒绝
+export const DEPS_DIR = resolveDepsDir();
 const TMP_DIR = path.join(DEPS_DIR, '.tmp');
 const ENV_PATH = path.join(PROJECT_ROOT, '.env');
 
@@ -57,8 +58,10 @@ function writeEnvValue(key, value) {
   try {
     fs.writeFileSync(ENV_PATH, `${out.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd()}\n`, 'utf8');
   } catch {
-    // .env 只读时忽略：内存配置已生效，重启后仍可用系统 PATH
+    // 安装目录只读（Program Files）时写不进去：改由下面的用户级 studio.env 持久化
   }
+  // 用户级配置同步一份：config.js 启动时会用 USER_ENV_PATH 覆盖包内 .env，重启后配置不丢
+  writeUserEnvValue(key, value);
 }
 
 // ---------------------------------------------------------------- 任务管理
@@ -135,6 +138,33 @@ async function download(url, dest, job, onProgress) {
   const mb = (fs.statSync(dest).size / 1048576).toFixed(1);
   pushLog(job, `完成 ${path.basename(dest)}（${mb} MB）`);
   return dest;
+}
+
+// 国内直连 GitHub 常超时/被重置：主源失败后自动按序尝试镜像前缀
+const GH_MIRROR_PREFIXES = ['https://gh-proxy.com/', 'https://gh.llkk.cc/'];
+
+function mirrorCandidates(url) {
+  const list = [url];
+  if (/^https:\/\/(?:github\.com|codeload\.github\.com|objects\.githubusercontent\.com|raw\.githubusercontent\.com)\//i.test(url)) {
+    for (const prefix of GH_MIRROR_PREFIXES) list.push(prefix + url);
+  }
+  return list;
+}
+
+/** 依次尝试主源与镜像，任一成功即返回；全失败抛出最后一次错误 */
+async function downloadFromMirrors(url, dest, job, onProgress) {
+  const candidates = mirrorCandidates(url);
+  let lastErr;
+  for (let i = 0; i < candidates.length; i += 1) {
+    if (i > 0) pushLog(job, `主源不可用，改走镜像源：${candidates[i]}`);
+    try {
+      return await download(candidates[i], dest, job, onProgress);
+    } catch (err) {
+      lastErr = err;
+      pushLog(job, `下载失败：${err?.message || err}`);
+    }
+  }
+  throw lastErr;
 }
 
 async function gunzipBinary(gzFile, outFile) {
@@ -409,7 +439,7 @@ async function installFfmpeg(job) {
       const base = 5 + Math.round((i / src.items.length) * 55);
       setStage(job, '下载', base, `下载 ${item.out}…`);
       const gz = path.join(tmpDir, path.basename(item.url));
-      await download(item.url, gz, job, (pct, size) => {
+      await downloadFromMirrors(item.url, gz, job, (pct, size) => {
         setStage(job, '下载', base + Math.round((pct / 100) * (55 / src.items.length)), `下载 ${item.out} · ${size}`);
       });
       setStage(job, '解压', 62 + i * 6, `解压 ${item.out}…`);
@@ -419,7 +449,7 @@ async function installFfmpeg(job) {
   } else {
     setStage(job, '下载', 5, '下载 ffmpeg 压缩包（约 90MB）…');
     const zip = path.join(tmpDir, 'ffmpeg.zip');
-    await download(src.url, zip, job, (pct, size) => setStage(job, '下载', 5 + Math.round(pct * 0.6), `下载 ffmpeg · ${size}`));
+    await downloadFromMirrors(src.url, zip, job, (pct, size) => setStage(job, '下载', 5 + Math.round(pct * 0.6), `下载 ffmpeg · ${size}`));
     setStage(job, '解压', 70, '解压 ffmpeg…');
     const inner = path.join(tmpDir, 'x');
     unzipTo(zip, inner, { strip: 1 });
@@ -451,23 +481,10 @@ const PYTHON_TRIPLE = {
   'darwin-x64': 'x86_64-apple-darwin',
 };
 
-async function pickPythonAsset() {
-  const triple = PYTHON_TRIPLE[COMBO];
-  if (!triple) throw new Error(`暂不支持当前平台（${COMBO}）自动安装 Python`);
-  const res = await fetch('https://api.github.com/repos/astral-sh/python-build-standalone/releases/latest', {
-    headers: { 'user-agent': 'qiyu-studio' },
-    signal: AbortSignal.timeout(30000),
-  });
-  if (!res.ok) throw new Error(`查询 Python 版本失败 HTTP ${res.status}`);
-  const data = await res.json();
-  const re = new RegExp(`^cpython-(3\\.\\d+\\.\\d+)\\+\\d+-${triple}-install_only\\.tar\\.gz$`);
-  const hits = [];
-  for (const asset of data.assets || []) {
-    const m = re.exec(asset.name);
-    if (m) hits.push({ version: m[1], asset });
-  }
-  if (!hits.length) throw new Error(`未找到 ${triple} 的 Python 预编译包（版本清单可能已更新）`);
-  // ComfyUI 官方支持 3.10~3.13，优先 3.12（wheel 最全），否则取最高版本
+const PYTHON_MIRROR_BASE = 'https://registry.npmmirror.com/-/binary/python-build-standalone/';
+
+/** ComfyUI 官方支持 3.10~3.13，优先 3.12（wheel 最全），否则取最高版本 */
+function pickPythonHit(hits) {
   hits.sort((a, b) => {
     const pa = a.version.split('.').map(Number);
     const pb = b.version.split('.').map(Number);
@@ -479,13 +496,72 @@ async function pickPythonAsset() {
     }
     return 0;
   });
-  const pick = hits[0];
-  return {
-    url: pick.asset.browser_download_url,
-    version: pick.version,
-    name: pick.asset.name,
-    sizeMB: pick.asset.size / 1048576,
-  };
+  return hits[0];
+}
+
+/** 国内镜像（npmmirror 同步的 python-build-standalone 清单）：api.github.com 在国内常超时，优先走这里 */
+async function pickPythonAssetFromMirror(triple) {
+  const re = new RegExp(`^cpython-(3\\.\\d+\\.\\d+)\\+\\d+-${triple}-install_only\\.tar\\.gz$`);
+  const listRes = await fetch(PYTHON_MIRROR_BASE, {
+    headers: { 'user-agent': 'qiyu-studio' },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!listRes.ok) throw new Error(`HTTP ${listRes.status}`);
+  const dirs = (await listRes.json())
+    .filter((x) => x.type === 'dir' && /^\d{8}\/$/.test(String(x.name || '')))
+    .sort((a, b) => String(b.name).localeCompare(String(a.name)))
+    .slice(0, 5);
+  for (const dir of dirs) {
+    const r = await fetch(dir.url, { headers: { 'user-agent': 'qiyu-studio' }, signal: AbortSignal.timeout(15000) });
+    if (!r.ok) continue;
+    const hits = [];
+    for (const item of await r.json()) {
+      const m = re.exec(String(item.name || ''));
+      if (m && item.url) hits.push({ version: m[1], asset: { name: item.name, browser_download_url: item.url, size: item.size || 0 } });
+    }
+    if (hits.length) {
+      const pick = pickPythonHit(hits);
+      return {
+        url: pick.asset.browser_download_url,
+        version: pick.version,
+        name: pick.asset.name,
+        sizeMB: (pick.asset.size || 0) / 1048576,
+      };
+    }
+  }
+  throw new Error('镜像清单中未找到匹配的 Python 包');
+}
+
+async function pickPythonAsset() {
+  const triple = PYTHON_TRIPLE[COMBO];
+  if (!triple) throw new Error(`暂不支持当前平台（${COMBO}）自动安装 Python`);
+  try {
+    return await pickPythonAssetFromMirror(triple);
+  } catch (mirrorErr) {
+    // 国内镜像不可用时回退 GitHub API（后续下载仍会走镜像回退）
+    const res = await fetch('https://api.github.com/repos/astral-sh/python-build-standalone/releases/latest', {
+      headers: { 'user-agent': 'qiyu-studio' },
+      signal: AbortSignal.timeout(30000),
+    });
+    if (!res.ok) {
+      throw new Error(`查询 Python 版本失败 HTTP ${res.status}（镜像源：${mirrorErr.message || mirrorErr}）`);
+    }
+    const data = await res.json();
+    const re = new RegExp(`^cpython-(3\\.\\d+\\.\\d+)\\+\\d+-${triple}-install_only\\.tar\\.gz$`);
+    const hits = [];
+    for (const asset of data.assets || []) {
+      const m = re.exec(asset.name);
+      if (m) hits.push({ version: m[1], asset });
+    }
+    if (!hits.length) throw new Error(`未找到 ${triple} 的 Python 预编译包（版本清单可能已更新）`);
+    const pick = pickPythonHit(hits);
+    return {
+      url: pick.asset.browser_download_url,
+      version: pick.version,
+      name: pick.asset.name,
+      sizeMB: pick.asset.size / 1048576,
+    };
+  }
 }
 
 async function installPython(job) {
@@ -494,7 +570,7 @@ async function installPython(job) {
   setStage(job, '下载', 5, `下载 Python ${asset.version}…`);
   const tmp = path.join(TMP_DIR, `python-${Date.now()}`);
   const tarFile = path.join(tmp, asset.name);
-  await download(asset.url, tarFile, job, (pct, size) => setStage(job, '下载', 5 + Math.round(pct * 0.6), `下载 Python · ${size}`));
+  await downloadFromMirrors(asset.url, tarFile, job, (pct, size) => setStage(job, '下载', 5 + Math.round(pct * 0.6), `下载 Python · ${size}`));
 
   setStage(job, '解压', 70, '解压 Python…');
   const target = path.join(DEPS_DIR, 'python');
@@ -536,7 +612,7 @@ async function installComfyui(job, opts = {}) {
   const tmp = path.join(TMP_DIR, `comfy-${Date.now()}`);
   setStage(job, '下载', 8, '下载 ComfyUI 源码（约 20MB）…');
   const zip = path.join(tmp, 'comfy.zip');
-  await download('https://codeload.github.com/comfyanonymous/ComfyUI/zip/refs/heads/master', zip, job, (pct, size) =>
+  await downloadFromMirrors('https://codeload.github.com/comfyanonymous/ComfyUI/zip/refs/heads/master', zip, job, (pct, size) =>
     setStage(job, '下载', 8 + Math.round(pct * 0.42), `下载 ComfyUI · ${size}`)
   );
 
@@ -551,11 +627,21 @@ async function installComfyui(job, opts = {}) {
 
   setStage(job, '安装依赖', 58, 'pip 安装 requirements.txt（含 PyTorch，时间较长）…');
   const args = ['-m', 'pip', 'install', '-r', path.join(target, 'requirements.txt'), '--disable-pip-version-check', '--no-input'];
-  // 默认走清华 PyPI 镜像（境外 PyPI / PyTorch 轮子在国内容易超时），可用 STUDIO_PIP_INDEX 覆盖
-  const pipIndex = process.env.STUDIO_PIP_INDEX || 'https://pypi.tuna.tsinghua.edu.cn/simple';
+  // 默认走国内 PyPI 镜像（境外 PyPI / PyTorch 轮子在国内容易超时），可用 STUDIO_PIP_INDEX 覆盖。
+  // Windows ARM64 两个坑：
+  //   1) 清华镜像缺 comfyui-workflow-templates-media-assets-02（404），主源改用腾讯云镜像；
+  //   2) PyPI 与 download.pytorch.org 都没有 win_arm64 的 torch 轮子，CUDA 版由 NVIDIA 的 nvtorch_oot 源提供。
+  const isWinArm64 = IS_WIN && ARCH === 'arm64';
+  const TENCENT_PIP_INDEX = 'https://mirrors.cloud.tencent.com/pypi/simple';
+  const NVIDIA_TORCH_INDEX = 'https://pypi.nvidia.com/nvtorch_oot/';
+  const pipIndex = process.env.STUDIO_PIP_INDEX || (isWinArm64 ? TENCENT_PIP_INDEX : 'https://pypi.tuna.tsinghua.edu.cn/simple');
   args.push('-i', pipIndex);
   pushLog(job, `pip index: ${pipIndex}`);
-  if (opts.torchCuda) {
+  if (isWinArm64) {
+    if (pipIndex !== TENCENT_PIP_INDEX) args.push('--extra-index-url', TENCENT_PIP_INDEX);
+    args.push('--extra-index-url', NVIDIA_TORCH_INDEX);
+    pushLog(job, `Windows ARM64：已附加 PyTorch CUDA 源 ${NVIDIA_TORCH_INDEX}`);
+  } else if (opts.torchCuda) {
     args.push('--extra-index-url', 'https://download.pytorch.org/whl/cu124');
     pushLog(job, '已附加 CUDA 12.4 wheel 源');
   }
@@ -574,7 +660,7 @@ async function installComfyui(job, opts = {}) {
   });
 
   // extra_model_paths 指向内部目录，避免 ComfyUI 往用户盘里写
-  const extraCfg = path.join(PROJECT_ROOT, 'config', 'extra_model_paths.yaml');
+  const extraCfg = resolveExtraModelPathsFile();
   if (!fs.existsSync(extraCfg)) {
     fs.mkdirSync(path.dirname(extraCfg), { recursive: true });
     fs.writeFileSync(

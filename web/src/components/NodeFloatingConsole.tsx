@@ -79,6 +79,8 @@ function estimateLocalVram(node: CanvasNode) {
   if (node.kind === 'image') {
     if (node.modelPreset === 'moss-sft-int8') return node.resolutionTier === '2K' ? '10.6' : '8.8';
     if (node.modelPreset === 'moss-sft-bf16' || node.modelPreset === 'moss-sft-bf16-hq') return node.resolutionTier === '2K' ? '14.2' : '12.6';
+    if (node.modelPreset === 'z-image-turbo') return node.resolutionTier === '2K' ? '14.8' : '11.2';
+    if (node.modelPreset === 'qwen-image') return node.resolutionTier === '2K' ? '29.5' : '23.6';
     return node.resolutionTier === '2K' ? '14.2' : '11.8';
   }
   // 万相 5B：权重 9.3G 常驻，激活随像素×帧数增长（与后端 estimateVramGB 保持同一公式）
@@ -393,12 +395,12 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
         }
       }
       if (up.kind === 'image' && up.mediaUrl) {
-        if (!firstFrameUrl) firstFrameUrl = up.mediaUrl;
-        else if (!lastFrameUrl) lastFrameUrl = up.mediaUrl;
-        refImageUrls.push(up.mediaUrl);
+        const edge = edges.find((e) => e.sourceId === up.id && e.targetId === node.id);
+        if (edge?.role === 'first_frame') firstFrameUrl = up.mediaUrl;
+        else if (edge?.role === 'last_frame') lastFrameUrl = up.mediaUrl;
+        else refImageUrls.push(up.mediaUrl);
       }
       if (up.kind === 'director' && up.directorData?.snapshotUrl) {
-        if (!firstFrameUrl) firstFrameUrl = up.directorData.snapshotUrl;
         refImageUrls.push(up.directorData.snapshotUrl);
         textParts.push(`Camera motion: ${up.directorData.cameraMotion}, focal length ${up.directorData.fov}mm`);
       }
@@ -413,9 +415,13 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
     for (const pin of node.pinnedRefUrls || []) {
       if (pin.role === 'first' && !firstFrameUrl) firstFrameUrl = pin.url;
       else if (pin.role === 'last' && !lastFrameUrl) lastFrameUrl = pin.url;
-      refImageUrls.push(pin.url);
+      if (pin.role === 'ref') refImageUrls.push(pin.url);
     }
 
+    const frameMode = node.videoMode === 'i2v' || node.videoMode === 'flf2v';
+    const isWan = String(node.modelPreset || '').startsWith('wan22');
+    if (frameMode || isWan) firstFrameUrl ||= refImageUrls[0];
+    if (node.videoMode === 'flf2v') lastFrameUrl ||= refImageUrls[1];
     const combinedPrompt = [node.prompt || '', ...textParts].filter(Boolean).join('\n').trim()
       || 'Cinematic live-action film shot, natural daylight, smooth camera movement, native 32kHz stereo ambience.';
 
@@ -431,7 +437,13 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
       kind: isVideo ? 'video' : 'image',
       title: node.title,
       prompt: combinedPrompt,
-      mode: isVideo ? node.videoMode || 't2v' : node.imageMode || 't2i',
+      mode: isVideo
+        ? isWan && firstFrameUrl ? 'i2v'
+          : (!node.videoMode || node.videoMode === 't2v') && firstFrameUrl ? 'i2v'
+            : (!node.videoMode || node.videoMode === 't2v') && refImageUrls.length
+              ? (isWan ? 'i2v' : 'ref2va')
+              : node.videoMode || 't2v'
+        : node.imageMode || 't2i',
       modelPreset: node.modelPreset || (isVideo ? 'h3-cinema-pro' : 'h3-image-int8'),
       modelFile: node.modelFile || undefined,
       aspect: node.aspect || '16:9',
@@ -439,7 +451,7 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
       duration: node.clipDuration || 5,
       nativeAudio: node.nativeAudio !== false,
       steps: node.advanced?.steps || activeModel.steps,
-      cfg: node.advanced?.cfg ?? (activeModel.id.startsWith('moss') ? 3.0 : activeModel.id.startsWith('wan22') ? 5.0 : 1.0),
+      cfg: node.advanced?.cfg ?? (activeModel.id.startsWith('moss') ? 3.0 : activeModel.id === 'qwen-image' ? 2.5 : activeModel.id.startsWith('wan22') ? 5.0 : 1.0),
       seed: node.advanced?.seedLocked ? node.advanced.seed : Math.floor(Math.random() * 99999999),
       shiftVideo: node.advanced?.shiftVideo ?? 12.0,
       shiftAudio: node.advanced?.shiftAudio ?? 3.0,
@@ -454,7 +466,7 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
       sourceMediaUrl,
       firstFrameUrl,
       lastFrameUrl,
-      refImageUrls,
+      refImageUrls: isWan ? [] : refImageUrls,
       refAudioUrl,
       depthMapUrl: node.depthMapUrl,
       controlImageUrl: node.controlImageUrl,
@@ -1085,21 +1097,36 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
               {node.resolutionTier === '384P' || node.resolutionTier === '480P' ? '（仅 0.4MP 草稿画布，人脸像素极少易糊崩）' : ''}
               {(node.clipDuration || 5) >= 10 ? '（超过 8s 误差累积、人脸最先失真，建议单段 5s–8s）' : ''}
             </span>
-            <button
-              type="button"
-              onClick={() => {
-                updateNode(node.id, {
-                  modelPreset: 'h3-cinema-pro',
-                  resolutionTier: '768P',
-                  clipDuration: 5,
-                  advanced: node.advanced ? { ...node.advanced, steps: 20, loraName: '' } : node.advanced,
-                });
-                pushToast('已切换至原生 768P (1344×768) · 5s · 20步电影满血档', 'success');
-              }}
-              className="shrink-0 rounded-lg border border-amber-300/45 bg-amber-400/20 px-2 py-0.5 text-[11px] font-medium text-amber-100 hover:bg-amber-400/30"
-            >
-              一键切至 768P · 5s 高清档
-            </button>
+            <span className="flex shrink-0 items-center gap-1.5">
+              {(node.clipDuration || 5) >= 10 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const parts = useStudioStore.getState().splitVideoNode(node.id, 8);
+                    if (parts > 0) updateNode(node.id, { resolutionTier: '768P' });
+                  }}
+                  title="单一模型一次只能稳定生成 5–8s：把本节点按时长均分成多段串行节点（继承参考图与参数，上一段尾帧自动接下一段首帧），避免 15s 长镜头人脸误差累积"
+                  className="rounded-lg border border-amber-300/45 bg-amber-400/25 px-2 py-0.5 text-[11px] font-medium text-amber-100 hover:bg-amber-400/35"
+                >
+                  一键切分 · 每段 8s
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  updateNode(node.id, {
+                    modelPreset: 'h3-cinema-pro',
+                    resolutionTier: '768P',
+                    clipDuration: 5,
+                    advanced: node.advanced ? { ...node.advanced, steps: 20, loraName: '' } : node.advanced,
+                  });
+                  pushToast('已切换至原生 768P (1344×768) · 5s · 20步电影满血档', 'success');
+                }}
+                className="rounded-lg border border-amber-300/45 bg-amber-400/20 px-2 py-0.5 text-[11px] font-medium text-amber-100 hover:bg-amber-400/30"
+              >
+                一键切至 768P · 5s 高清档
+              </button>
+            </span>
           </div>
         )}
 
@@ -1232,7 +1259,7 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
                 <div className={`absolute ${bottomPopDir} left-0 z-50 flex max-h-[430px] w-[316px] flex-col rounded-[14px] libtv-glass p-1.5`}>
                   <div className="flex-1 overflow-y-auto pr-0.5">
                     <div className="px-2 py-1 text-[11px] text-zinc-500">
-                      {isVideo ? '选择本地已就绪 MiniMax H3 视频权重' : '选择本地已就绪 MOSS / H3 Image 生图权重'}
+                      {isVideo ? '选择本地已就绪 MiniMax H3 / 万相 Wan2.2 视频权重' : '选择本地已就绪 MOSS / H3 Image / Z-Image / Qwen-Image 生图权重'}
                     </div>
                     {builtinModelList.map((m) => (
                       <button
@@ -1272,13 +1299,17 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
                               steps: m.steps,
                               cfg: m.id.startsWith('moss')
                                 ? 3.0
-                                : m.id.includes('14b')
-                                  ? m.id.endsWith('fast')
-                                    ? 1.0
-                                    : 4.0
-                                  : m.id.startsWith('wan22')
-                                    ? 5.0
-                                    : 1.0,
+                                : m.id === 'qwen-image'
+                                  ? 2.5
+                                  : m.id.includes('14b')
+                                    ? m.id.endsWith('fast')
+                                      ? 1.0
+                                      : 4.0
+                                    : m.id.startsWith('wan22')
+                                      ? 5.0
+                                      : 1.0,
+                              shiftVideo: m.id.startsWith('wan22') ? (m.id === 'wan22-14b-fast' ? 5 : 8) : 12,
+                              shiftAudio: 3,
                               ...(isHqPreset ? { loraName: '' } : {}),
                             },
                           });
@@ -1672,13 +1703,26 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
                         (hardware?.gpu?.vramTotalMB || 0) / 1024 < 32 ? (
                         <div className="mt-2 rounded-xl border border-amber-400/30 bg-amber-500/10 px-2.5 py-2 text-[10.5px] leading-relaxed text-amber-200">
                           <div>当前 {Math.round((hardware?.gpu?.vramTotalMB || 0) / 1024)}GB 显存直出 768P × {node.clipDuration}s 耗时极长，长镜头也容易误差累积糊脸。推荐单段 768P × 5s–8s，长片用尾帧接续！</div>
-                          <button
-                            type="button"
-                            onClick={() => updateNode(node.id, { resolutionTier: '768P', clipDuration: 5, modelPreset: 'h3-cinema-pro' })}
-                            className="mt-1.5 rounded-lg border border-amber-400/40 bg-amber-400/15 px-2 py-0.5 text-[10.5px] font-medium text-amber-100 hover:bg-amber-400/25"
-                          >
-                            一键切至 原生 768P · 5s
-                          </button>
+                          <div className="mt-1.5 flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const parts = useStudioStore.getState().splitVideoNode(node.id, 8);
+                                if (parts > 0) updateNode(node.id, { resolutionTier: '768P' });
+                              }}
+                              title="把本节点按时长均分成多个 8s 串行节点（继承参考图与参数，尾帧自动接续），避免长镜头误差累积"
+                              className="rounded-lg border border-amber-400/40 bg-amber-400/20 px-2 py-0.5 text-[10.5px] font-medium text-amber-100 hover:bg-amber-400/30"
+                            >
+                              一键切分 · 每段 8s
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => updateNode(node.id, { resolutionTier: '768P', clipDuration: 5, modelPreset: 'h3-cinema-pro' })}
+                              className="rounded-lg border border-amber-400/40 bg-amber-400/15 px-2 py-0.5 text-[10.5px] font-medium text-amber-100 hover:bg-amber-400/25"
+                            >
+                              一键切至 原生 768P · 5s
+                            </button>
+                          </div>
                         </div>
                         ) : (
                         <div className="mt-2 rounded-xl border border-sky-400/25 bg-sky-500/10 px-2.5 py-1.5 text-[10.5px] leading-relaxed text-sky-200">
@@ -1688,7 +1732,15 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
                       )}
                       {node.resolutionTier !== '768P' && (node.clipDuration || 5) >= 10 && (
                         <div className="mt-2 rounded-xl border border-sky-400/25 bg-sky-500/10 px-2.5 py-1.5 text-[10.5px] leading-relaxed text-sky-200">
-                          提示：高动态动作/打斗镜头选 5s–8s 动作爆发力和清晰度最佳；长片建议多段 5s 尾帧接续。
+                          <div>提示：高动态动作/打斗镜头选 5s–8s 动作爆发力和清晰度最佳；长片建议多段 5s 尾帧接续。</div>
+                          <button
+                            type="button"
+                            onClick={() => useStudioStore.getState().splitVideoNode(node.id, 8)}
+                            title="把本节点按时长均分成多个 8s 串行节点（继承参考图与参数，尾帧自动接续）"
+                            className="mt-1.5 rounded-lg border border-sky-400/40 bg-sky-400/15 px-2 py-0.5 text-[10.5px] font-medium text-sky-100 hover:bg-sky-400/25"
+                          >
+                            一键切分 · 每段 8s
+                          </button>
                         </div>
                       )}
                     </div>
@@ -1855,7 +1907,11 @@ export const NodeFloatingConsole: React.FC<Props> = ({ node, screenX, screenBott
                       <div className="rounded-xl bg-white/[0.04] px-2.5 py-2 text-[11px] text-zinc-400">
                         {activeModel.id === 'h3-image-int8'
                           ? 'MiniMax H3 Image 同时支持文生图 (T2I) 与多图参考图生图 (<Picture 1..N>)'
-                          : 'MOSS Image 支持超快中文文生图 (T2I) 与潜空间图生图重绘 (I2I)'}
+                          : activeModel.id === 'z-image-turbo'
+                            ? 'Z-Image Turbo：8 步极速文生图，中英文字准确（Apache 2.0 可商用）'
+                            : activeModel.id === 'qwen-image'
+                              ? 'Qwen-Image：20B 中文文字/海报最强，单张较慢（cfg 建议 2.5）'
+                              : 'MOSS Image 支持超快中文文生图 (T2I) 与潜空间图生图重绘 (I2I)'}
                       </div>
                     </>
                   )}

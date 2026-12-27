@@ -49,6 +49,7 @@ import {
   X,
   Workflow,
   Cloud,
+  Table2,
 } from 'lucide-react';
 import { useStudioStore, type SidebarTab } from '../store/studioStore';
 import type { AssetItem, CanvasNode, NodeKind } from '../types/canvas';
@@ -74,6 +75,7 @@ const NODE_ICON_MAP: Record<NodeKind, React.ComponentType<{ className?: string }
   audio: AudioLines,
   skill: ScrollText,
   lora: Sliders,
+  storyboard: Table2,
 };
 
 /**

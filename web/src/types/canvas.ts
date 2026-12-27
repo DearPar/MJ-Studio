@@ -8,7 +8,8 @@ export type NodeKind =
   | 'editor'
   | 'audio'
   | 'skill'
-  | 'lora';
+  | 'lora'
+  | 'storyboard';
 
 export interface LoraNodeState {
   loraName: string;
@@ -81,6 +82,23 @@ export interface ScriptAsset {
   /** 命中资产库时直接复用库里的图，铺画布时免重新生成 */
   imageUrl?: string;
   fromLibrary?: boolean;
+  /** 角色专属记忆点 / 音色建议（资产锚点接口返回，供编译提示词与角色声音签名） */
+  anchor?: string;
+  voiceHint?: string;
+  role?: string;
+}
+
+/** 一次视频生成对应的段落（H3=镜组 ≤15s；Wan=单镜 ≤5s） */
+export interface ScriptSegment {
+  id: string;
+  index: number;
+  title: string;
+  shotNumbers: number[];
+  duration: number;
+  startSec: number;
+  nodeId?: string;
+  modelPreset?: string;
+  nativeAudio?: boolean;
 }
 
 export interface ScriptAssets {
@@ -105,6 +123,67 @@ export interface ScriptShot {
   characters?: string[];
   scene?: string;
   props?: string[];
+  /** 短剧分镜规范字段（MiniMax drama-series）：逐字台词 / 光影 / 音效 / 站位 / 镜组 */
+  dialogue?: string;
+  lighting?: string;
+  sfx?: string;
+  space?: string;
+  groupId?: string;
+  groupTitle?: string;
+  groupStartSec?: number;
+  groupDuration?: number;
+}
+
+/** 视频镜组：同一组镜头累计 ≤15 秒，一组对应一次视频生成 + 后期一个片段 */
+export interface ClipGroup {
+  id: string;
+  index: number;
+  title: string;
+  shotNumbers: number[];
+  duration: number;
+  startSec: number;
+}
+
+export interface ProductionPlan {
+  title?: string;
+  meta?: {
+    genre?: string;
+    era?: string;
+    region?: string;
+    mode?: 'A' | 'B' | string;
+    subStyle?: string;
+    aspect?: string;
+    language?: string;
+    audioPolicy?: string;
+    bgmPolicy?: 'generate' | 'provided' | 'off' | string;
+    subtitlePolicy?: 'burn' | 'file' | 'none' | string;
+  };
+  styleAnchor?: { mediumLock?: string; styleBrief?: string[]; colorPalette?: string[]; lighting?: string };
+  materialCheck?: string;
+  assets?: {
+    characters?: Array<{ name: string; role?: string; importance?: string; appearance?: string; stateVariant?: string; keepCard?: boolean }>;
+    scenes?: Array<{ name: string; reuse?: string; eraForbidden?: string; lighting?: string }>;
+    props?: Array<{ name: string; lifecycle?: string; owner?: string }>;
+  };
+  provider?: string;
+  modeUsed?: 'llm' | 'rules' | string;
+  warning?: string;
+}
+
+export type StoryboardLayout = 'screenplay' | 'table';
+
+/** 画布上的分镜表节点数据：可绑定脚本节点实时同步，也可独立保存快照 */
+export interface StoryboardData {
+  /** 来源脚本节点 id：存在且 linked!==false 时画布卡片实时读取该节点的分镜 */
+  sourceNodeId?: string;
+  title?: string;
+  story?: string;
+  shots: ScriptShot[];
+  /** screenplay=剧本分镜格式（默认）；table=紧凑表格 */
+  layout?: StoryboardLayout;
+  /** 是否跟随来源脚本节点自动更新（默认 true） */
+  linked?: boolean;
+  updatedAt?: string;
 }
 
 export type BoneRotationMap = Record<string, [number, number, number]>; // degrees [x, y, z]
@@ -240,6 +319,11 @@ export interface AudioNodeState {
   trimEnd: number;
   volumeDb: number;
   sourceLabel?: string;
+  /** 音频角色：voice=配音轨 / music=配乐 BGM / source=素材原声 */
+  role?: 'voice' | 'music' | 'sfx' | 'source';
+  mood?: string;
+  prompt?: string;
+  provider?: string;
 }
 
 export interface PresetSelection {
@@ -321,12 +405,29 @@ export interface CanvasNode {
     assets?: ScriptAssets;
     /** 镜头衔接方式：ref=多图参考保持一致；chain=上一镜末帧接下一镜首帧 */
     linkMode?: 'ref' | 'chain';
+    /** 制作计划（锁项 / 视觉风格锚点 / 资产清单），由大模型或规则生成 */
+    productionPlan?: ProductionPlan;
+    /** 分镜编译出的视频镜组（每组 ≤15s） */
+    clipGroups?: ClipGroup[];
+    /** 实际铺画布的视频段（按所选模型能力切分，一组/一镜 = 一个视频节点） */
+    segments?: ScriptSegment[];
+    /** 配音轨节点 id / 配乐节点 id / 成片节点 id */
+    voiceNodeId?: string;
+    bgmNodeId?: string;
+    finalNodeId?: string;
+    voiceUrl?: string;
+    bgmUrl?: string;
+    bgmVoicePrompt?: string;
+    finalUrl?: string;
+    /** 配音同步生成的字幕时间轴 */
+    subtitles?: SubtitleEntry[];
   };
   directorData?: DirectorState;
   editorData?: EditorState;
   audioData?: AudioNodeState;
   skillData?: SkillNodeState;
   loraData?: LoraNodeState;
+  storyboardData?: StoryboardData;
 }
 
 export interface CanvasEdge {
@@ -549,6 +650,8 @@ export interface RecommendModel {
   installed?: boolean;
   /** 显存不足等情况下标注为「不推荐」 */
   notRecommended?: boolean;
+  /** 对应的生成模型中心条目（决定「一键下载」下载哪套权重） */
+  genIds?: string[];
 }
 
 export interface RecommendWorkflow {
@@ -557,6 +660,7 @@ export interface RecommendWorkflow {
   need: string;
   level: 'ok' | 'slow' | 'skip' | string;
   ready?: boolean;
+  genIds?: string[];
 }
 
 export interface RecommendResult {
