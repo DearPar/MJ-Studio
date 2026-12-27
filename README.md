@@ -16,6 +16,9 @@
 
 ---
 
+> **Windows 更新包** · [下载视频连续性修复版](https://github.com/DearPar/MJ-Studio/releases/tag/v1.2.0-motion-windows)
+> 提供 x86、x64、ARM64 安装版和便携版，含普通版与依赖版。对应源码提交 [79248b6](https://github.com/DearPar/MJ-Studio/commit/79248b64e5a162c77330bca22134997503d68535)。Windows 真机运行尚未验证。
+
 ## 这是什么
 
 **AI短片/漫剧工作台** 是一套运行在本机的 AI 短片与漫剧创作工作台。它以「无限画布 + 节点」的方式组织创作流程，通过 HTTP / WebSocket 直连本地 **ComfyUI**，把 **MiniMax H3**（音画同步、24fps、32kHz 立体声）、**万相 Wan2.2**（5B / 14B）、**MOSS-Image** 与各类超分模型包装成可拖拽、可连线的创作画布。
@@ -199,7 +202,9 @@ v1.1.0 的主线能力。四个动作串起一部片子的全部工序：
 
 ### 方式一：安装包（推荐）
 
-在 [Releases](../../releases/latest) 下载对应版本（当前 **v1.2.0**）：
+本次更新请从 [Windows 视频连续性修复版](https://github.com/DearPar/MJ-Studio/releases/tag/v1.2.0-motion-windows) 下载。安装包以 `Qiyu-Studio` 命名，校验文件也在该页面。
+
+历史版本的下载说明见下表，原始安装包保留在 [v1.2.0](https://github.com/DearPar/MJ-Studio/releases/tag/v1.2.0)。
 
 | 你的机器 | 下载 | 说明 |
 |---|---|---|
