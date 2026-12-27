@@ -67,7 +67,7 @@ def copy_payload(dest):
     if not modules.is_dir():
         raise RuntimeError("Run npm --prefix server ci before packaging")
     shutil.copytree(modules, app / "server" / "node_modules", symlinks=False,
-                    ignore=shutil.ignore_patterns("qiyu-studio", ".bin", ".package-lock.json"))
+                    ignore=shutil.ignore_patterns("mj-studio", ".bin", ".package-lock.json"))
     shutil.copytree(ROOT / "web" / "dist", app / "web" / "dist")
     for folder in ("skills", "workflows"):
         shutil.copytree(ROOT / folder, app / folder, ignore=ignore)
@@ -148,13 +148,13 @@ def main():
                 ("已内置 Python、FFmpeg 和 ComfyUI 源码。模型及 PyTorch 需另行配置。\n"
                  if args.with_deps else "ComfyUI、Python、FFmpeg 和模型需另行配置。\n"), encoding="utf-8-sig")
             suffix = "-with-deps" if args.with_deps else ""
-            zip_path = DIST / f"Qiyu-Studio-Windows-{label}-v{VERSION}{suffix}.zip"
+            zip_path = DIST / f"MJ-Studio-Windows-{label}-v{VERSION}{suffix}.zip"
             with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
                 for file in stage.rglob("*"):
                     if file.is_file():
-                        z.write(file, str(Path("Qiyu-Studio") / file.relative_to(stage)))
+                        z.write(file, str(Path("MJ-Studio") / file.relative_to(stage)))
             print("ZIP", zip_path, flush=True)
-            out = DIST / f"Qiyu-Studio-Setup-{arch}-v{VERSION}{suffix}.exe"
+            out = DIST / f"MJ-Studio-Setup-{arch}-v{VERSION}{suffix}.exe"
             compile_nsis(args.makensis, PKG / "installer.nsi",
                          {"STAGE_DIR": stage, "APP_VERSION": VERSION, "APP_ARCH": arch,
                           "OUT_FILE": out, "PROJ_ROOT": ROOT})

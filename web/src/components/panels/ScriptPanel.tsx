@@ -110,7 +110,7 @@ export const ScriptPanel: React.FC<Props> = ({ node, onClose }) => {
     setExportingFmt(fmt);
     try {
       await api.exportScriptDoc(fmt, {
-        title: node.title || 'Qiyu_Studio_分镜表',
+        title: node.title || 'MJ_Studio_分镜表',
         story,
         shots: shots as unknown as Array<Record<string, unknown>>,
       });

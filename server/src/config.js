@@ -1,5 +1,5 @@
 /**
- * Centralized zero-dependency `.env` & path configuration for Qiyu Studio.
+ * Centralized zero-dependency `.env` & path configuration for MJ Studio.
  * Loads `<project_root>/.env` into `process.env` (without overriding existing OS env vars)
  * and resolves ComfyUI, Python, Models, FFmpeg, and Local VLM paths portably across OSes.
  */

@@ -726,7 +726,7 @@ app.get('/api/system/info', (_req, res) => {
   const media = dirStats(assetStore.mediaDir);
   const exportsStat = dirStats(assetStore.exportsDir);
   const orphans = collectMediaOrphans();
-  let appVersion = '1.1.0';
+  let appVersion = '1.3.0';
   try {
     appVersion = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8')).version || appVersion;
   } catch {
@@ -1583,7 +1583,7 @@ app.post('/api/script/export-doc', async (req, res) => {
   const payloadPath = path.join(tmpDir, `exp_${token}.json`);
   const outPath = path.join(tmpDir, `exp_${token}.${fmt}`);
   try {
-    const title = String(req.body?.title || 'Qiyu_Studio_分镜脚本').trim() || 'Qiyu_Studio_分镜脚本';
+    const title = String(req.body?.title || 'MJ_Studio_分镜脚本').trim() || 'MJ_Studio_分镜脚本';
     fs.writeFileSync(
       payloadPath,
       JSON.stringify({

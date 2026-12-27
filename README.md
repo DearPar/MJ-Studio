@@ -6,8 +6,8 @@
 
 无限画布 · 音画同步 · 剧本→分镜→资产→视频 · 768P 原生出片 · 一键部署
 
-![version](https://img.shields.io/badge/version-v1.2.0-6ea8fe?style=flat-square)
-![platform](https://img.shields.io/badge/platform-Windows%20ARM64%20%2F%20x64-8a63d2?style=flat-square)
+![version](https://img.shields.io/badge/version-v1.3.0-6ea8fe?style=flat-square)
+![platform](https://img.shields.io/badge/platform-Windows%20ARM64%20%2F%20x64%20%2F%20x86-8a63d2?style=flat-square)
 ![device](https://img.shields.io/badge/developed%20on-RTX%20Spark%20%C2%B7%20EdgeMesa%20N%20AI%2B-76b900?style=flat-square)
 ![license](https://img.shields.io/badge/license-MIT-3fb950?style=flat-square)
 ![backend](https://img.shields.io/badge/backend-ComfyUI%20%2B%20MiniMax%20H3%20%2B%20Wan2.2-d29922?style=flat-square)
@@ -16,7 +16,7 @@
 
 ---
 
-> **Windows 更新包** · [下载视频连续性修复版](https://github.com/DearPar/MJ-Studio/releases/tag/v1.2.0-motion-windows)
+> **MJ Studio v1.3.0 更新包** · [下载视频连续性修复版](https://github.com/DearPar/MJ-Studio/releases/tag/v1.3.0)
 > 提供 x86、x64、ARM64 安装版和便携版，含普通版与依赖版。对应源码提交 [79248b6](https://github.com/DearPar/MJ-Studio/commit/79248b64e5a162c77330bca22134997503d68535)。Windows 真机运行尚未验证。
 
 ## 这是什么
@@ -202,7 +202,7 @@ v1.1.0 的主线能力。四个动作串起一部片子的全部工序：
 
 ### 方式一：安装包（推荐）
 
-本次更新请从 [Windows 视频连续性修复版](https://github.com/DearPar/MJ-Studio/releases/tag/v1.2.0-motion-windows) 下载。安装包以 `Qiyu-Studio` 命名，校验文件也在该页面。
+本次更新请从 [MJ Studio v1.3.0 Windows 版](https://github.com/DearPar/MJ-Studio/releases/tag/v1.3.0) 下载。安装包以 `MJ-Studio` 命名，校验文件也在该页面。
 
 历史版本的下载说明见下表，原始安装包保留在 [v1.2.0](https://github.com/DearPar/MJ-Studio/releases/tag/v1.2.0)。
 

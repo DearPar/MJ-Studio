@@ -42,8 +42,8 @@ Unicode true
 
 Name "${APP_NAME}"
 OutFile "${OUT_FILE}"
-Icon "${PROJ_ROOT}\assets\qiyu-studio.ico"
-UninstallIcon "${PROJ_ROOT}\assets\qiyu-studio.ico"
+Icon "${PROJ_ROOT}\assets\mj-studio.ico"
+UninstallIcon "${PROJ_ROOT}\assets\mj-studio.ico"
 SilentInstall silent
 RequestExecutionLevel user
 SetCompressor /SOLID lzma

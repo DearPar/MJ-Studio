@@ -28,13 +28,13 @@ Unicode true
   !define APP_ARCH "arm64"
 !endif
 !ifndef OUT_FILE
-  !define OUT_FILE "dist\Qiyu-Studio-Setup-${APP_ARCH}-v${APP_VERSION}.exe"
+  !define OUT_FILE "dist\MJ-Studio-Setup-${APP_ARCH}-v${APP_VERSION}.exe"
 !endif
 !ifndef PROJ_ROOT
   !define PROJ_ROOT ".."
 !endif
 
-!define APP_NAME "AI短片/漫剧工作台"
+!define APP_NAME "MJ Studio AI短片/漫剧工作台"
 !define APP_PUBLISHER "AI短片/漫剧工作台"
 !define APP_EXE "AI短片·漫剧工作台.exe"
 !define REG_KEY "Software\Qiyu Studio"
@@ -47,8 +47,8 @@ Unicode true
 Name "${APP_NAME} v${APP_VERSION} (${APP_ARCH})"
 OutFile "${OUT_FILE}"
 InstallDirRegKey HKLM "${REG_KEY}" "InstallDir"
-Icon "${PROJ_ROOT}\assets\qiyu-studio.ico"
-UninstallIcon "${PROJ_ROOT}\assets\qiyu-studio.ico"
+Icon "${PROJ_ROOT}\assets\mj-studio.ico"
+UninstallIcon "${PROJ_ROOT}\assets\mj-studio.ico"
 
 ; 测试模式：装到用户目录、注册表写 HKCU，无需 UAC，用于自动化验证安装/卸载全流程
 !ifdef TEST_MODE
@@ -80,8 +80,8 @@ VIAddVersionKey "CompanyName" "${APP_PUBLISHER}"
 VIAddVersionKey "LegalCopyright" "${APP_PUBLISHER}"
 
 !define MUI_ABORTWARNING
-!define MUI_ICON "${PROJ_ROOT}\assets\qiyu-studio.ico"
-!define MUI_UNICON "${PROJ_ROOT}\assets\qiyu-studio.ico"
+!define MUI_ICON "${PROJ_ROOT}\assets\mj-studio.ico"
+!define MUI_UNICON "${PROJ_ROOT}\assets\mj-studio.ico"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${PROJ_ROOT}\LICENSE"

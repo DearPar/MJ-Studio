@@ -25,12 +25,12 @@ export const AboutSection: React.FC = () => {
     <div className="space-y-3">
       <Card>
         <div className="flex items-start gap-3">
-          <img src="/logo-c.svg" alt="Qiyu Studio" className="h-11 w-11 shrink-0 rounded-xl" />
+          <img src="/logo-c.svg" alt="MJ Studio" className="h-11 w-11 shrink-0 rounded-xl" />
           <div className="min-w-0">
             <div className="flex items-center gap-2 text-[13.5px] font-semibold text-zinc-100">
               AI短片/漫剧工作台
               <span className="rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-normal text-sky-300">
-                v{info?.appVersion || '1.1.0'}
+                v{info?.appVersion || '1.3.0'}
               </span>
             </div>
             <div className="mt-0.5 text-[10.5px] leading-relaxed text-zinc-500">
@@ -88,7 +88,7 @@ export const AboutSection: React.FC = () => {
         <div className="flex items-start gap-2 rounded-xl border border-white/[0.07] bg-white/[0.02] px-3 py-2.5 text-[10.5px] leading-relaxed text-zinc-400">
           <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-500" />
           <span>
-            当前为 v{info?.appVersion || '1.1.0'}。升级：<span className="font-mono text-zinc-300">git pull</span> 后重新
+            当前为 v{info?.appVersion || '1.3.0'}。升级：<span className="font-mono text-zinc-300">git pull</span> 后重新
             <span className="font-mono text-zinc-300"> npm run setup</span> 并重启服务；模型权重与 data/ 目录不会被动到。
           </span>
         </div>

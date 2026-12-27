@@ -3,11 +3,11 @@
   AI短片/漫剧工作台 打包构建（便携 zip + Windows 安装程序）
 
   产物（packaging/dist/）：
-    Qiyu-Studio-Setup-arm64-v1.1.0.exe     安装程序（桌面直接生成 AI短片·漫剧工作台.exe）
-    Qiyu-Studio-Setup-x64-v1.1.0.exe       安装程序
-    Qiyu-Studio-Windows-ARM64-v1.1.0.zip   便携版
-    Qiyu-Studio-Windows-x64-v1.1.0.zip     便携版
-    Qiyu-Studio-macOS-AppleSilicon-v1.1.0.zip
+    MJ-Studio-Setup-arm64-v1.1.0.exe     安装程序（桌面直接生成 AI短片·漫剧工作台.exe）
+    MJ-Studio-Setup-x64-v1.1.0.exe       安装程序
+    MJ-Studio-Windows-ARM64-v1.1.0.zip   便携版
+    MJ-Studio-Windows-x64-v1.1.0.zip     便携版
+    MJ-Studio-macOS-AppleSilicon-v1.1.0.zip
 
   用法：
     powershell -ExecutionPolicy Bypass -File packaging\build.ps1                    # 安装包 + 便携包
@@ -72,7 +72,7 @@ function Copy-AppPayload([string]$AppDir) {
 
   # server 依赖（剔除 file:.. 的根包链接，运行时不引用它）
   $nm = Join-Path $AppDir 'server\node_modules'
-  robocopy (Join-Path $Studio 'server\node_modules') $nm /E /NFL /NDL /NJH /NJS /NP /XD (Join-Path $Studio 'server\node_modules\qiyu-studio') | Out-Null
+  robocopy (Join-Path $Studio 'server\node_modules') $nm /E /NFL /NDL /NJH /NJS /NP /XD (Join-Path $Studio 'server\node_modules\mj-studio') | Out-Null
   if ($LASTEXITCODE -ge 8) { throw "复制 server/node_modules 失败 ($LASTEXITCODE)" }
 
   # 环境模板（不含任何本机密钥）
@@ -311,7 +311,7 @@ function Build-Installer([string]$StageRootDir, [string]$Target, [string]$Label)
 
   $arch = if ($Target -eq 'win-arm64') { 'arm64' } else { 'x64' }
   $suffix = if ($TestMode) { '-test' } else { '' }
-  $outFile = Join-Path $Dist ("Qiyu-Studio-Setup-$arch-v$Version$suffix.exe")
+  $outFile = Join-Path $Dist ("MJ-Studio-Setup-$arch-v$Version$suffix.exe")
   if (Test-Path $outFile) { Remove-Item $outFile -Force }
 
   $mkArgs = @(
@@ -337,9 +337,9 @@ function Build-Installer([string]$StageRootDir, [string]$Target, [string]$Label)
 
 # ---------- 6. 打包 ----------
 $nameMap = @{
-  'win-arm64'    = 'Qiyu-Studio-Windows-ARM64'
-  'win-x64'      = 'Qiyu-Studio-Windows-x64'
-  'darwin-arm64' = 'Qiyu-Studio-macOS-AppleSilicon'
+  'win-arm64'    = 'MJ-Studio-Windows-ARM64'
+  'win-x64'      = 'MJ-Studio-Windows-x64'
+  'darwin-arm64' = 'MJ-Studio-macOS-AppleSilicon'
 }
 
 foreach ($t in $Targets) {
@@ -348,8 +348,8 @@ foreach ($t in $Targets) {
   if (-not $label) { Write-Info "未知目标，跳过：$t"; continue }
 
   $stage = Join-Path $StageRoot ("$label-v$Version-" + (Get-Date -Format 'HHmmss'))
-  # 便携版多一层 Qiyu-Studio 目录；安装程序直接以内容为根（安装后就是 Program Files\AI短片·漫剧工作台）
-  $root = if ($Format -eq 'installer') { $stage } else { Join-Path $stage 'Qiyu-Studio' }
+  # 便携版多一层 MJ-Studio 目录；安装程序直接以内容为根（安装后就是 Program Files\AI短片·漫剧工作台）
+  $root = if ($Format -eq 'installer') { $stage } else { Join-Path $stage 'MJ-Studio' }
   New-Item -ItemType Directory -Force -Path $root | Out-Null
 
   Copy-AppPayload (Join-Path $root 'app')
@@ -369,14 +369,14 @@ foreach ($t in $Targets) {
   if ($wantZip) {
     $zipPath = Join-Path $Dist "$label-v$Version.zip"
     if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
-    $zipRoot = if ($Format -eq 'installer') { Join-Path $stage 'Qiyu-Studio' } else { $root }
+    $zipRoot = if ($Format -eq 'installer') { Join-Path $stage 'MJ-Studio' } else { $root }
     if ($Format -eq 'installer') {
       # installer 模式下 stage 根就是内容根，zip 需要一个外层目录名
       $zipRoot = $stage
       $wrap = Join-Path $StageRoot ("wrap-$label-v$Version")
-      New-Item -ItemType Directory -Force -Path (Join-Path $wrap 'Qiyu-Studio') | Out-Null
-      Copy-Item (Join-Path $stage '*') (Join-Path $wrap 'Qiyu-Studio') -Recurse -Force
-      $zipRoot = Join-Path $wrap 'Qiyu-Studio'
+      New-Item -ItemType Directory -Force -Path (Join-Path $wrap 'MJ-Studio') | Out-Null
+      Copy-Item (Join-Path $stage '*') (Join-Path $wrap 'MJ-Studio') -Recurse -Force
+      $zipRoot = Join-Path $wrap 'MJ-Studio'
     }
     Compress-Archive -Path $zipRoot -DestinationPath $zipPath -CompressionLevel Optimal
     $sizeMB = [math]::Round((Get-Item $zipPath).Length / 1MB, 1)

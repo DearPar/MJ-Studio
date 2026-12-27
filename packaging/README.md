@@ -16,14 +16,14 @@ powershell -ExecutionPolicy Bypass -File packaging\build.ps1 -Targets win-x64 -S
 
 | 目标 | 文件 | 说明 |
 |---|---|---|
-| Windows ARM64 | `Qiyu-Studio-Windows-ARM64-v<版本>.zip` | 骁龙 X / RTX Spark 等 ARM64 Windows 11 |
-| Windows x64 | `Qiyu-Studio-Windows-x64-v<版本>.zip` | 常规 Intel / AMD 机器 |
-| macOS Apple Silicon | `Qiyu-Studio-macOS-AppleSilicon-v<版本>.zip` | M1/M2/M3/M4 |
+| Windows ARM64 | `MJ-Studio-Windows-ARM64-v<版本>.zip` | 骁龙 X / RTX Spark 等 ARM64 Windows 11 |
+| Windows x64 | `MJ-Studio-Windows-x64-v<版本>.zip` | 常规 Intel / AMD 机器 |
+| macOS Apple Silicon | `MJ-Studio-macOS-AppleSilicon-v<版本>.zip` | M1/M2/M3/M4 |
 
 ## 包内结构
 
 ```
-Qiyu-Studio/
+MJ-Studio/
   app/                工作台本体（server + web/dist + skills + workflows）
   runtime/node/      Node 运行时（win: node.exe / mac: bin/node）
   启动工作台.cmd      Windows 启动器

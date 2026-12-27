@@ -341,7 +341,7 @@ export const api = {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${(payload.title || 'Qiyu_Studio_分镜表').replace(/[<>:"/\\|?*]/g, '_')}.${format}`;
+    a.download = `${(payload.title || 'MJ_Studio_分镜表').replace(/[<>:"/\\|?*]/g, '_')}.${format}`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1500);
   },
